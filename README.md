@@ -1,237 +1,254 @@
+<div align="center">
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F172A,50:6366F1,100:06B6D4&height=250&section=header&text=DevFlow&fontSize=75&fontColor=ffffff&animation=fadeIn&fontAlignY=35&desc=From%20Code%20to%20Cash&descAlignY=58&descSize=25" width="100%"/>
+
 # DevFlow — From Code to Cash
 
-<p align="center">
-  <strong>From verified work to trusted payments.</strong>
-</p>
+### Development Evidence. Intelligent Verification. Trusted Payments.
 
-<p align="center">
-  An AI-powered milestone intelligence and payment orchestration platform that connects software development progress with transparent, evidence-based approvals and PayPal invoicing.
-</p>
+**An AI-powered milestone intelligence and payment orchestration platform connecting software development progress with evidence-based approvals and PayPal invoicing.**
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Project-DevFlow-6366F1?style=for-the-badge" alt="DevFlow"/>
-  <img src="https://img.shields.io/badge/Category-FinTech%20%7C%20AI-0EA5E9?style=for-the-badge" alt="FinTech and AI"/>
-  <img src="https://img.shields.io/badge/Status-In%20Development-F59E0B?style=for-the-badge" alt="In Development"/>
-</p>
+<br/>
 
----
+[![Domain](https://img.shields.io/badge/Domain-FinTech-6366F1?style=for-the-badge)](https://github.com/Tharunnagabramhagna/DevFlow)
+[![AI](https://img.shields.io/badge/Powered_By-Artificial_Intelligence-8B5CF6?style=for-the-badge)](https://github.com/Tharunnagabramhagna/DevFlow)
+[![PayPal](https://img.shields.io/badge/Payments-PayPal-003087?style=for-the-badge&logo=paypal&logoColor=white)](https://developer.paypal.com/)
+[![GitHub](https://img.shields.io/badge/Integration-GitHub-181717?style=for-the-badge&logo=github)](https://github.com/)
 
-## Table of Contents
+[![Status](https://img.shields.io/badge/Status-In_Development-F59E0B?style=for-the-badge)](https://github.com/Tharunnagabramhagna/DevFlow)
+[![License](https://img.shields.io/github/license/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=10B981)](./LICENSE)
+[![Buildathon](https://img.shields.io/badge/Buildathon-1.0-06B6D4?style=for-the-badge)](https://github.com/Tharunnagabramhagna/DevFlow)
 
-- [Overview](#overview)
-- [Problem Statement](#problem-statement)
-- [Our Solution](#our-solution)
-- [Vision and Objectives](#vision-and-objectives)
-- [Core Features](#core-features)
-- [How DevFlow Works](#how-devflow-works)
-- [AI-Powered Intelligence](#ai-powered-intelligence)
-- [System Architecture](#system-architecture)
-- [Technology Stack](#technology-stack)
-- [Project Structure](#project-structure)
-- [Database Design](#database-design)
-- [API Design](#api-design)
-- [Payment Workflow](#payment-workflow)
-- [User Roles](#user-roles)
-- [Getting Started](#getting-started)
-- [Environment Configuration](#environment-configuration)
-- [Testing Strategy](#testing-strategy)
-- [Security and Reliability](#security-and-reliability)
-- [Development Roadmap](#development-roadmap)
-- [Future Enhancements](#future-enhancements)
-- [Team Members](#team-members)
-- [Contributing](#contributing)
-- [License](#license)
+<br/>
+
+[![Explore Application](https://img.shields.io/badge/Explore_Application-6366F1?style=for-the-badge&logo=vercel&logoColor=white)](https://dev-flow-4g7o.vercel.app/)
+[![Documentation](https://img.shields.io/badge/Documentation-0F172A?style=for-the-badge&logo=readthedocs&logoColor=white)](./docs/)
+[![Report Issue](https://img.shields.io/badge/Report_an_Issue-EF4444?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Tharunnagabramhagna/DevFlow/issues)
+
+<br/>
+
+[Overview](#overview) •
+[Problem](#the-problem) •
+[Solution](#our-solution) •
+[Features](#core-capabilities) •
+[Architecture](#system-architecture) •
+[Getting Started](#getting-started) •
+[Team](#meet-the-team)
+
+</div>
 
 ---
 
 ## Overview
 
-**DevFlow** is an AI-powered project milestone verification and payment orchestration platform designed to make software development collaborations more transparent, accountable, and efficient.
+DevFlow is a milestone intelligence and payment orchestration platform designed to bridge the gap between software development activity, project verification, client approvals, and payment coordination.
 
-In traditional freelance and software development workflows, clients often struggle to verify whether developers have completed agreed milestones. Developers, meanwhile, may face delayed approvals, unclear requirements, and payment uncertainty.
+Modern software collaborations generate substantial development evidence through commits, pull requests, issues, and repository activity. However, translating that evidence into meaningful milestone assessments remains a fragmented and largely manual process.
 
-DevFlow bridges this gap by connecting:
+DevFlow introduces a unified workflow that brings together:
 
-- Project agreements and milestone definitions.
-- GitHub repositories, commits, and pull requests.
-- AI-powered development evidence analysis.
-- Human review and milestone approval.
-- PayPal invoice generation and payment tracking.
-- Verified payment status updates through webhooks.
+- Structured project agreements and milestones.
+- GitHub-based development evidence.
+- AI-assisted requirement and milestone analysis.
+- Explainable verification reports.
+- Human-controlled approval decisions.
+- PayPal invoice orchestration.
+- Payment-status synchronization through verified webhooks.
 
-The platform transforms development activity into structured evidence that helps clients make informed milestone decisions.
+Our mission is to make development-to-payment workflows more transparent, accountable, and evidence-driven.
 
-**DevFlow does not act as an escrow service or directly hold funds.** It coordinates milestone verification, approval workflows, invoicing, and payment-status tracking through PayPal.
-
-## Problem Statement
-
-Software development collaborations frequently encounter problems that affect trust and delivery.
-
-### 1. Unclear Milestone Expectations
-
-Project agreements often contain loosely defined deliverables, making it difficult to determine whether a milestone has been completed.
-
-### 2. Manual Progress Verification
-
-Clients must manually inspect commits, pull requests, issues, and project updates to understand development progress.
-
-### 3. Delayed Approvals
-
-The absence of structured verification workflows can slow down milestone approvals and create unnecessary communication overhead.
-
-### 4. Payment Coordination Challenges
-
-Developers and clients may struggle to coordinate invoices and payment updates with actual project progress.
-
-### 5. Lack of Transparency
-
-Development activity, milestone status, approval decisions, and payment information are often scattered across different platforms.
-
-## Our Solution
-
-DevFlow introduces an integrated workflow that connects development evidence with milestone verification and payment coordination.
-
-The platform:
-
-1. Converts project agreements into structured milestones.
-2. Connects GitHub repositories to collect relevant development activity.
-3. Uses AI agents to analyze milestone requirements against available evidence.
-4. Generates structured reports with supporting evidence and confidence indicators.
-5. Allows authorized users to review and approve milestone completion.
-6. Generates PayPal invoices after the required approval.
-7. Tracks payment updates using verified PayPal webhooks.
-
-The result is a more organized and transparent development-to-payment workflow.
-
-## Vision and Objectives
-
-Our vision is to create a reliable collaboration platform where development progress can be understood, reviewed, and connected to payment workflows.
-
-### Primary Objectives
-
-- Reduce manual milestone verification.
-- Improve transparency between clients and developers.
-- Connect real development activity with agreed deliverables.
-- Use AI to organize and interpret project evidence.
-- Keep final milestone decisions under human control.
-- Simplify invoice generation and payment tracking.
-- Build a modular architecture that can support future integrations.
+> Code demonstrates progress. Evidence builds confidence. Human approval establishes accountability.
 
 ---
 
-## Core Features
+## The Problem
 
-### 1. AI-Powered Agreement Analysis
+Software development and payment workflows are often disconnected.
 
-DevFlow is designed to analyze project agreements and extract structured information.
+| Challenge | Consequence |
+|---|---|
+| Ambiguous project agreements | Unclear expectations and deliverables |
+| Manual milestone verification | Time-consuming review processes |
+| Fragmented development evidence | Difficulty understanding actual progress |
+| Delayed client approvals | Increased communication overhead |
+| Payment coordination difficulties | Delayed or uncertain invoicing |
+| Limited transparency | Reduced confidence between stakeholders |
+| Disconnected platforms | Repetitive administrative work |
 
-Planned capabilities:
+Developers may complete significant work without a clear approval mechanism, while clients may struggle to determine whether agreed requirements have been fulfilled.
 
-- Identify project requirements.
-- Extract milestone descriptions.
-- Identify deliverables and acceptance criteria.
-- Recognize deadlines and payment amounts when provided.
-- Convert agreement information into structured milestone data.
+The underlying problem is not simply payment processing. It is the lack of a structured connection between development evidence, milestone decisions, and financial workflows.
 
-### 2. GitHub Integration
+---
 
-Connect project repositories to collect development evidence.
+## Our Solution
 
-Planned capabilities:
+DevFlow introduces an evidence-driven coordination layer between software development and payment systems.
 
-- GitHub OAuth integration.
-- Repository selection.
+<div align="center">
+
+### Agreement → Evidence → Intelligence → Approval → Invoice → Payment
+
+</div>
+
+```mermaid
+flowchart LR
+    A[Project Agreement] --> B[Structured Milestones]
+    B --> C[GitHub Evidence]
+    C --> D[AI Analysis]
+    D --> E[Human Approval]
+    E --> F[PayPal Invoice]
+    F --> G[Payment Tracking]
+
+    style A fill:#334155,color:#ffffff
+    style B fill:#6366F1,color:#ffffff
+    style C fill:#181717,color:#ffffff
+    style D fill:#8B5CF6,color:#ffffff
+    style E fill:#06B6D4,color:#ffffff
+    style F fill:#003087,color:#ffffff
+    style G fill:#10B981,color:#ffffff
+```
+
+Rather than treating repository activity as automatic proof of completed work, DevFlow aims to organize and evaluate evidence against agreed requirements.
+
+Authorized humans retain control over milestone decisions, while PayPal handles payment processing.
+
+---
+
+## Why DevFlow?
+
+| Traditional Workflow | DevFlow Approach |
+|---|---|
+| Unstructured agreements | Structured milestone definitions |
+| Manual progress updates | Repository-backed development evidence |
+| Repeated repository inspection | AI-assisted evidence analysis |
+| Scattered communication | Centralized review workflow |
+| Subjective progress assessments | Requirement-linked verification reports |
+| Disconnected invoice creation | Approval-linked invoice orchestration |
+| Manual payment-status tracking | Webhook-driven payment updates |
+| Limited decision traceability | Structured approval and evidence records |
+
+DevFlow is designed to complement existing development and payment platforms rather than replace them.
+
+---
+
+## Core Capabilities
+
+The following capabilities describe DevFlow's product scope. Individual features may be at different stages of implementation and validation.
+
+### 01 — Intelligent Agreement Analysis
+
+Transform project agreements into structured, actionable milestone information.
+
+- Requirement extraction.
+- Milestone identification.
+- Deliverable classification.
+- Acceptance criteria extraction.
+- Deadline and payment amount identification.
+- Detection of ambiguous requirements.
+
+### 02 — GitHub Evidence Integration
+
+Connect software development activity with project milestones.
+
+- Repository authorization and selection.
 - Commit and pull request retrieval.
-- Issue and development activity tracking.
-- Evidence association with individual milestones.
+- Development activity synchronization.
+- Changed-file analysis.
+- Issue and repository metadata collection.
+- Evidence-to-milestone association.
 
-### 3. AI Milestone Verification
+### 03 — AI-Powered Milestone Intelligence
 
-AI agents analyze collected development evidence against milestone requirements.
+Evaluate available development evidence against milestone requirements.
 
-The analysis can include:
-
-- Requirement coverage.
-- Relevant commits and pull requests.
-- Changed files and development activity.
-- Potentially incomplete requirements.
-- Missing or insufficient evidence.
+- Requirement coverage analysis.
+- Context-aware evidence interpretation.
+- Missing evidence identification.
+- Potential inconsistency detection.
 - Confidence and uncertainty indicators.
+- Structured milestone recommendations.
 
-AI-generated assessments are recommendations, not automatic proof of completion.
+### 04 — Explainable Verification Reports
 
-### 4. Evidence-Based Reports
+Make AI-generated assessments easier to understand and review.
 
-DevFlow aims to generate structured reports that make milestone progress easier to understand.
-
-Each report can include:
-
-- Milestone information.
-- Expected deliverables.
-- Collected GitHub evidence.
-- Requirement coverage.
-- Identified gaps.
-- AI assessment.
-- Confidence indicators.
+- Requirement-level assessments.
 - Supporting evidence references.
+- Identified gaps and limitations.
+- Milestone progress summaries.
+- Confidence indicators.
+- Human-readable recommendations.
 
-### 5. Human-in-the-Loop Approval
+### 05 — Human-in-the-Loop Approval
 
-Human approval remains central to the platform.
+Maintain human control over critical project decisions.
 
-Authorized users can:
-
-- Review AI-generated reports.
-- Inspect supporting evidence.
-- Request additional work or clarification.
-- Approve or reject milestone completion.
+- Review verification reports.
+- Inspect supporting development evidence.
+- Request additional work.
+- Approve or reject milestones.
 - Record approval decisions.
+- Preserve decision accountability.
 
-AI does not independently authorize payments.
+### 06 — PayPal Invoice Orchestration
 
-### 6. PayPal Invoice Integration
+Connect authorized milestone decisions with invoice workflows.
 
-After an authorized milestone approval, DevFlow can initiate invoice creation through the PayPal Invoicing API.
-
-Planned capabilities:
-
-- Invoice generation.
-- Invoice details and milestone association.
-- Invoice status tracking.
-- Payment-status synchronization.
+- Approval-linked invoice generation.
+- Milestone and invoice association.
+- Invoice-status tracking.
 - Payment history.
+- Payment-state synchronization.
 
-### 7. Verified Payment Webhooks
+### 07 — Verified Payment Webhooks
 
-DevFlow uses PayPal webhooks to receive payment-related updates.
-
-Planned capabilities:
+Design reliable payment-event processing through PayPal.
 
 - Webhook signature verification.
 - Event validation.
 - Duplicate-event protection.
-- Idempotent payment updates.
-- Invoice and payment state synchronization.
+- Idempotent processing.
+- Invoice and payment-state updates.
 
-### 8. Centralized Dashboard
+### 08 — Unified Project Dashboard
 
-The dashboard is designed to provide a unified view of project activity.
+Provide a centralized view of development and payment activity.
 
-It can display:
-
-- Active projects.
+- Project overview.
 - Milestone progress.
-- GitHub activity.
-- AI verification reports.
+- Repository activity.
+- AI-generated assessments.
 - Pending approvals.
 - Invoice information.
 - Payment status.
 
 ---
 
-## How DevFlow Works
+## Product Design Principles
 
-The following diagram illustrates the intended end-to-end workflow.
+<div align="center">
+
+| Evidence First | AI Assisted | Human Controlled | Payment Aware |
+|:---:|:---:|:---:|:---:|
+| Repository-backed context | Intelligent assessment | Authorized decisions | PayPal orchestration |
+| Traceable information | Explainable outputs | Clear accountability | Verified status updates |
+
+</div>
+
+DevFlow is built around four fundamental principles:
+
+**Evidence over assumptions.** Development activity should support milestone assessments.
+
+**Intelligence over repetitive administration.** AI should reduce review overhead without replacing responsible decision-making.
+
+**Human authority over autonomous financial decisions.** AI must never independently approve payments.
+
+**Integration over reinvention.** Existing development and payment infrastructure should be leveraged responsibly.
+
+---
+
+## End-to-End Workflow
 
 ```mermaid
 flowchart TD
@@ -241,91 +258,87 @@ flowchart TD
     D --> E[Connect GitHub Repository]
     E --> F[Collect Development Evidence]
     F --> G[AI Milestone Analysis]
-    G --> H[Generate Evidence Report]
-    H --> I[Human Review]
+    G --> H[Generate Verification Report]
+    H --> I{Human Review}
 
-    I -->|Needs More Work| J[Request Changes]
+    I -->|Changes Required| J[Request Additional Work]
     J --> F
 
     I -->|Approved| K[Create PayPal Invoice]
-    K --> L[PayPal Processes Payment]
-    L --> M[Verified PayPal Webhook]
-    M --> N[Update Payment Status]
-    N --> O[Dashboard Updated]
+    K --> L[Client Completes Payment]
+    L --> M[PayPal Webhook Event]
+    M --> N[Validate Payment Event]
+    N --> O[Update Payment Status]
+    O --> P[Dashboard Updated]
+
+    style A fill:#6366F1,color:#ffffff
+    style C fill:#8B5CF6,color:#ffffff
+    style G fill:#8B5CF6,color:#ffffff
+    style I fill:#F59E0B,color:#ffffff
+    style K fill:#003087,color:#ffffff
+    style P fill:#10B981,color:#ffffff
 ```
 
-### Workflow Explanation
-
-| Stage | Description |
-|---|---|
-| Project Creation | A client creates a project and defines its requirements. |
-| Agreement Analysis | AI extracts milestones and acceptance criteria. |
-| GitHub Connection | The developer connects the relevant repository. |
-| Evidence Collection | DevFlow collects relevant development activity. |
-| AI Verification | AI evaluates evidence against milestone requirements. |
-| Report Generation | A structured verification report is generated. |
-| Human Approval | An authorized user makes the final milestone decision. |
-| Invoice Creation | DevFlow initiates PayPal invoice generation. |
-| Payment Verification | Verified webhook events update payment records. |
+The workflow represents the intended integrated product experience.
 
 ---
 
-## AI-Powered Intelligence
+## AI Intelligence Architecture
 
-AI is one of the central components of DevFlow.
+DevFlow's planned AI architecture separates responsibilities into specialized processing stages.
 
-Instead of relying only on manually entered progress updates, DevFlow aims to use development evidence to support milestone assessments.
+```mermaid
+flowchart TB
+    A[Project Agreement] --> B[Agreement Analysis Agent]
+    B --> C[Structured Requirements]
 
-### Planned AI Agent Architecture
+    D[GitHub Repository] --> E[Evidence and Context Agent]
+    E --> F[Structured Evidence]
 
-#### 1. Agreement Analysis Agent
+    C --> G[Milestone Verification Agent]
+    F --> G
 
-Responsibilities:
+    G --> H[Report Generation Agent]
+    H --> I[Explainable Verification Report]
+    I --> J[Authorized Human Review]
 
-- Analyze project agreement content.
-- Extract project requirements.
-- Identify milestones and deliverables.
-- Generate structured milestone definitions.
-- Identify unclear or ambiguous requirements.
+    style B fill:#6366F1,color:#ffffff
+    style E fill:#6366F1,color:#ffffff
+    style G fill:#8B5CF6,color:#ffffff
+    style H fill:#06B6D4,color:#ffffff
+    style J fill:#10B981,color:#ffffff
+```
 
-#### 2. Evidence Collection and Context Agent
+### Specialized AI Responsibilities
 
-Responsibilities:
+| Agent | Responsibility |
+|---|---|
+| Agreement Analysis Agent | Extract requirements, milestones, and acceptance criteria |
+| Evidence and Context Agent | Organize repository activity into relevant context |
+| Milestone Verification Agent | Compare development evidence with agreed requirements |
+| Report Generation Agent | Consolidate findings into explainable reports |
 
-- Organize GitHub development evidence.
-- Retrieve relevant commits and pull requests.
-- Associate evidence with project milestones.
-- Prepare structured context for verification.
+### AI Safety and Reliability
 
-#### 3. Milestone Verification Agent
+- AI-generated assessments are recommendations.
+- Confidence indicators are not guarantees of correctness.
+- Missing evidence does not necessarily imply incomplete work.
+- Repository content must be treated as untrusted input.
+- AI outputs should be supported by traceable evidence.
+- Human approval must remain mandatory for financial workflows.
 
-Responsibilities:
+---
 
-- Compare milestone requirements with available evidence.
-- Evaluate requirement coverage.
-- Identify missing or insufficient evidence.
-- Highlight possible inconsistencies.
-- Produce a structured assessment.
+## Example Verification Report
 
-#### 4. Report Generation Agent
-
-Responsibilities:
-
-- Consolidate AI analysis.
-- Generate readable milestone reports.
-- Include supporting evidence references.
-- Communicate uncertainty and limitations.
-- Prepare reports for human review.
-
-### Example AI Verification Report
-
-The following is an illustrative report structure, not a claim of measured verification accuracy.
+The following example illustrates the intended report format.
 
 ```json
 {
   "milestoneId": "milestone_001",
+  "milestone": "Authentication Module",
   "status": "REVIEW_REQUIRED",
-  "summary": "Authentication module development has progressed.",
+  "summary": "Authentication development has progressed.",
   "requirements": [
     {
       "requirement": "User registration",
@@ -342,56 +355,50 @@ The following is an illustrative report structure, not a claim of measured verif
     }
   ],
   "confidence": 0.82,
-  "recommendation": "Review the missing password reset evidence.",
+  "recommendation": "Review missing password reset evidence.",
   "humanApprovalRequired": true
 }
 ```
 
-### Important AI Design Principles
-
-- AI outputs must be explainable through supporting evidence.
-- Confidence scores must not be presented as guarantees of correctness.
-- Missing evidence must not automatically be interpreted as incomplete work.
-- Repository content must be treated as untrusted input.
-- AI-generated recommendations must not bypass authorization or human approval.
+This is illustrative sample data, not a measured accuracy result or a confirmed production API response.
 
 ---
 
 ## System Architecture
 
-DevFlow follows a modular architecture designed to separate frontend presentation, backend business logic, AI processing, database persistence, and external integrations.
+DevFlow follows a modular architecture designed to separate presentation, business logic, AI processing, persistence, and external integrations.
 
 ```mermaid
 flowchart TB
     U[Client / Developer]
 
-    subgraph Frontend
-        FE[React + TypeScript + Vite]
-        UI[Dashboard and Project Management]
+    subgraph Presentation["Presentation Layer"]
+        FE[React + TypeScript]
+        UI[Project Dashboard]
     end
 
-    subgraph Backend
-        API[Node.js + Express API]
+    subgraph Application["Application Layer"]
+        API[Node.js + Express]
         AUTH[Authentication and Authorization]
-        MILESTONE[Project and Milestone Services]
-        GITHUB[GitHub Integration]
-        PAYPAL[PayPal Integration]
+        MS[Project and Milestone Services]
+        GS[GitHub Integration]
+        PS[PayPal Integration]
     end
 
-    subgraph AIService
-        FAST[Python + FastAPI]
-        AGENTS[AI Agents and LLM Workflows]
-        REPORT[Verification Reports]
+    subgraph Intelligence["AI Intelligence Layer"]
+        AI[Python + FastAPI]
+        AG[AI Agent Workflows]
+        RP[Verification Reports]
     end
 
-    subgraph Data
-        DB[(PostgreSQL)]
+    subgraph Persistence["Data Layer"]
         ORM[Prisma ORM]
+        DB[(PostgreSQL)]
     end
 
-    subgraph External
+    subgraph External["External Services"]
         GH[GitHub API]
-        PP[PayPal Invoicing API]
+        PP[PayPal API]
         WH[PayPal Webhooks]
         LLM[LLM Provider]
     end
@@ -401,170 +408,131 @@ flowchart TB
     UI --> API
 
     API --> AUTH
-    API --> MILESTONE
-    API --> GITHUB
-    API --> PAYPAL
-    API --> FAST
+    API --> MS
+    API --> GS
+    API --> PS
+    API --> AI
+    API --> ORM
 
-    FAST --> AGENTS
-    AGENTS --> LLM
-    AGENTS --> REPORT
+    AI --> AG
+    AG --> LLM
+    AG --> RP
 
-    GITHUB --> GH
-    PAYPAL --> PP
+    GS --> GH
+    PS --> PP
     WH --> API
 
-    API --> ORM
     ORM --> DB
+
+    style FE fill:#06B6D4,color:#ffffff
+    style API fill:#6366F1,color:#ffffff
+    style AI fill:#8B5CF6,color:#ffffff
+    style DB fill:#336791,color:#ffffff
+    style PP fill:#003087,color:#ffffff
+    style GH fill:#181717,color:#ffffff
 ```
 
 ### Architectural Responsibilities
 
-| Component | Responsibility |
+| Layer | Responsibility |
 |---|---|
-| Frontend | User interface, dashboards, project management, and approval workflows. |
-| Backend API | Business logic, authentication, authorization, and service coordination. |
-| AI Service | Agreement analysis, evidence evaluation, and report generation. |
-| Database | Persistent storage for users, projects, milestones, evidence, invoices, and payments. |
-| GitHub Integration | Repository access and development evidence retrieval. |
-| PayPal Integration | Invoice creation and payment-status synchronization. |
+| Presentation | Dashboards, project management, and review interfaces |
+| Application | Business logic, authorization, and service coordination |
+| Intelligence | Agreement analysis, evidence evaluation, and reporting |
+| Persistence | Structured project, milestone, invoice, and payment data |
+| Integration | GitHub evidence retrieval and PayPal coordination |
+
+This diagram describes the intended architecture and does not imply that every component is production-ready.
 
 ---
 
 ## Technology Stack
 
-The following is the planned technology stack. Individual components should be marked as implemented only after they are integrated and tested.
+<div align="center">
 
 ### Frontend
 
-| Technology | Purpose |
-|---|---|
-| React | Component-based user interface |
-| TypeScript | Type-safe frontend development |
-| Vite | Development server and build tooling |
-| Tailwind CSS | Styling and responsive layouts |
+![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
+![Vite](https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)
 
 ### Backend
 
-| Technology | Purpose |
-|---|---|
-| Node.js | Backend runtime |
-| Express.js | REST API development |
-| TypeScript / JavaScript | Backend implementation |
-| Prisma ORM | Database access and schema management |
+![Node.js](https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white)
+![Express.js](https://img.shields.io/badge/Express.js-000000?style=for-the-badge&logo=express&logoColor=white)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
 
-### AI Service
+### AI & Intelligence
 
-| Technology | Purpose |
-|---|---|
-| Python | AI service development |
-| FastAPI | AI service REST endpoints |
-| LLM APIs | Agreement and evidence analysis |
-| Agent workflows | Coordinated AI processing |
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![LLM](https://img.shields.io/badge/LLM-Intelligence-8B5CF6?style=for-the-badge)
+![Agentic AI](https://img.shields.io/badge/Agentic_AI-Workflows-6366F1?style=for-the-badge)
 
 ### Database
 
-| Technology | Purpose |
-|---|---|
-| PostgreSQL | Relational data storage |
-| Prisma | Database modeling and queries |
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)
+![Prisma](https://img.shields.io/badge/Prisma-2D3748?style=for-the-badge&logo=prisma&logoColor=white)
 
-### External Integrations
+### Integrations
 
-| Service | Purpose |
-|---|---|
-| GitHub REST API | Repository and development evidence |
-| GitHub OAuth | Repository authorization |
-| PayPal Invoicing API | Invoice generation and management |
-| PayPal Webhooks | Payment event notifications |
+![GitHub API](https://img.shields.io/badge/GitHub_API-181717?style=for-the-badge&logo=github&logoColor=white)
+![PayPal](https://img.shields.io/badge/PayPal_API-003087?style=for-the-badge&logo=paypal&logoColor=white)
+![OAuth](https://img.shields.io/badge/OAuth-Authorization-EB5424?style=for-the-badge)
+![Webhooks](https://img.shields.io/badge/Webhooks-Event_Driven-06B6D4?style=for-the-badge)
+
+### Infrastructure & Development
+
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+![Vercel](https://img.shields.io/badge/Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)
+![Git](https://img.shields.io/badge/Git-F05032?style=for-the-badge&logo=git&logoColor=white)
+![GitHub](https://img.shields.io/badge/GitHub-181717?style=for-the-badge&logo=github&logoColor=white)
+![VS Code](https://img.shields.io/badge/VS_Code-007ACC?style=for-the-badge&logo=visualstudiocode&logoColor=white)
+
+</div>
+
+The stack reflects the project's documented technical direction. Individual integrations require implementation and validation.
 
 ---
 
-## Project Structure
-
-The following structure represents the proposed target organization. Adapt it to the actual repository as implementation progresses.
+## Repository Structure
 
 ```text
 DevFlow/
 │
-├── frontend/
-│   ├── public/
-│   └── src/
-│       ├── assets/
-│       ├── components/
-│       ├── pages/
-│       ├── layouts/
-│       ├── hooks/
-│       ├── services/
-│       ├── context/
-│       ├── types/
-│       └── App.tsx
+├── .github/                 # GitHub configuration
+├── ai-service/              # AI intelligence service
+├── backend/                 # Backend APIs and business logic
+├── database/                # Database-related resources
+├── docs/                    # Technical documentation
+├── frontend/                # User-facing application
+├── scripts/                 # Development and utility scripts
+├── tests/                   # Testing resources
 │
-├── backend/
-│   ├── src/
-│   │   ├── config/
-│   │   ├── controllers/
-│   │   ├── routes/
-│   │   ├── middleware/
-│   │   ├── services/
-│   │   ├── integrations/
-│   │   │   ├── github/
-│   │   │   └── paypal/
-│   │   ├── utils/
-│   │   └── server.ts
-│   │
-│   └── prisma/
-│       └── schema.prisma
-│
-├── ai-service/
-│   ├── app/
-│   │   ├── agents/
-│   │   ├── workflows/
-│   │   ├── services/
-│   │   ├── schemas/
-│   │   ├── prompts/
-│   │   └── main.py
-│   └── requirements.txt
-│
-├── docs/
-│   ├── architecture/
-│   ├── api/
-│   └── workflows/
-│
-├── .gitignore
-└── README.md
+├── .env.example             # Environment configuration template
+├── .gitignore               # Git exclusion rules
+├── docker-compose.yml       # Container configuration
+├── package.json             # Project configuration
+├── package-lock.json        # Dependency lockfile
+├── vercel.json              # Deployment configuration
+├── LICENSE                  # MIT License
+└── README.md                # Project documentation
 ```
+
+The modular organization supports independent development, testing, and future expansion of major system components.
 
 ---
 
 ## Database Design
 
-DevFlow requires a relational data model to maintain consistency between projects, milestones, evidence, approvals, invoices, and payments.
-
-### Planned Core Entities
-
-| Entity | Purpose |
-|---|---|
-| User | Stores user account information. |
-| Project | Represents a client-developer project. |
-| ProjectMember | Connects users to projects and roles. |
-| Agreement | Stores project agreement metadata and extracted requirements. |
-| Milestone | Stores milestone descriptions, deliverables, deadlines, and amounts. |
-| GitHubRepository | Stores connected repository information. |
-| Evidence | Stores references to commits, pull requests, issues, and other evidence. |
-| VerificationReport | Stores AI-generated milestone assessments. |
-| Approval | Records human review decisions. |
-| Invoice | Stores PayPal invoice references and invoice states. |
-| Payment | Stores payment records and verified payment updates. |
-| WebhookEvent | Stores processed webhook event identifiers for idempotency. |
-
-### Proposed Entity Relationships
+DevFlow's conceptual data model connects users, projects, milestones, development evidence, approval decisions, invoices, and payment events.
 
 ```mermaid
 erDiagram
     USER ||--o{ PROJECTMEMBER : joins
-    PROJECT ||--o{ PROJECTMEMBER : has
-    PROJECT ||--o{ AGREEMENT : contains
+    PROJECT ||--o{ PROJECTMEMBER : contains
+    PROJECT ||--o{ AGREEMENT : defines
     PROJECT ||--o{ MILESTONE : includes
     PROJECT ||--o{ GITHUBREPOSITORY : connects
     MILESTONE ||--o{ EVIDENCE : supported_by
@@ -575,482 +543,568 @@ erDiagram
     PAYMENT ||--o{ WEBHOOKEVENT : updated_by
 ```
 
-This is a conceptual data model. Exact fields, constraints, indexes, and relationships will be finalized during database implementation.
+### Core Data Entities
+
+| Entity | Purpose |
+|---|---|
+| User | Account and identity information |
+| Project | Collaborative software development project |
+| ProjectMember | Project membership and roles |
+| Agreement | Project requirements and agreement metadata |
+| Milestone | Deliverables, deadlines, and payment amounts |
+| GitHubRepository | Connected repository information |
+| Evidence | Development activity references |
+| VerificationReport | AI-generated milestone assessments |
+| Approval | Human review decisions |
+| Invoice | PayPal invoice references |
+| Payment | Payment records and status |
+| WebhookEvent | Payment-event processing records |
+
+The diagram represents the conceptual model. The actual database schema remains the authoritative implementation reference.
 
 ---
 
-## API Design
+## API Architecture
 
-DevFlow uses a REST API approach for communication between the frontend, backend, and AI service.
+DevFlow follows a REST-oriented approach for communication between application components.
 
-The following endpoints are proposed examples and should be aligned with the actual implementation.
+| API Domain | Responsibility |
+|---|---|
+| Authentication | Account registration, login, and session management |
+| Projects | Project creation and management |
+| Milestones | Deliverable definitions and progress tracking |
+| GitHub | Repository authorization and evidence retrieval |
+| AI Verification | Agreement analysis and milestone assessment |
+| Approvals | Human review and decision management |
+| Payments | Invoice orchestration and payment tracking |
+| Webhooks | External payment-event processing |
 
-### Authentication
+Refer to the backend implementation and documentation for the actual supported routes, request schemas, and authentication requirements.
 
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/auth/register` | Register a user |
-| POST | `/api/auth/login` | Authenticate a user |
-| POST | `/api/auth/logout` | End a user session |
-| GET | `/api/auth/me` | Retrieve the current user |
-
-### Projects and Milestones
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/projects` | Create a project |
-| GET | `/api/projects` | Retrieve accessible projects |
-| GET | `/api/projects/:id` | Retrieve project details |
-| POST | `/api/projects/:id/milestones` | Create a milestone |
-| GET | `/api/milestones/:id` | Retrieve milestone details |
-| PATCH | `/api/milestones/:id` | Update milestone information |
-
-### GitHub Integration
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/api/github/connect` | Start GitHub authorization |
-| GET | `/api/github/callback` | Handle OAuth callback |
-| GET | `/api/github/repositories` | List accessible repositories |
-| POST | `/api/projects/:id/repositories` | Connect a repository |
-| GET | `/api/projects/:id/evidence` | Retrieve project evidence |
-
-### AI Verification
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/ai/analyze-agreement` | Analyze an agreement |
-| POST | `/api/ai/verify-milestone/:id` | Start milestone verification |
-| GET | `/api/ai/reports/:id` | Retrieve a verification report |
-
-### Approval
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/milestones/:id/approve` | Approve a milestone |
-| POST | `/api/milestones/:id/reject` | Reject a milestone |
-| GET | `/api/milestones/:id/approvals` | Retrieve approval history |
-
-### PayPal and Payments
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/payments/invoices` | Initiate invoice creation |
-| GET | `/api/payments/invoices/:id` | Retrieve invoice information |
-| GET | `/api/payments/history` | Retrieve payment history |
-| POST | `/api/payments/webhooks/paypal` | Receive PayPal webhook events |
-
-All protected endpoints must enforce authentication, project-level authorization, and appropriate role permissions.
+[Explore Backend](./backend/) · [Technical Documentation](./docs/)
 
 ---
 
-## Payment Workflow
+## Payment Orchestration
 
-PayPal integration connects approved milestones with invoice generation and payment tracking.
-
-### Intended Lifecycle
+DevFlow is designed to connect approved milestones with PayPal invoice workflows.
 
 ```mermaid
 stateDiagram-v2
     [*] --> PendingApproval
+    PendingApproval --> ChangesRequested
+    ChangesRequested --> PendingApproval
     PendingApproval --> Approved
-    PendingApproval --> Rejected
-
-    Approved --> InvoiceCreation
-    InvoiceCreation --> InvoiceCreated
-    InvoiceCreated --> InvoiceSent
-    InvoiceSent --> PaymentPending
-
-    PaymentPending --> Paid
-    PaymentPending --> Overdue
-    PaymentPending --> Cancelled
-
-    Paid --> [*]
-    Rejected --> [*]
+    Approved --> InvoiceCreated
+    InvoiceCreated --> AwaitingPayment
+    AwaitingPayment --> PaymentConfirmed
+    AwaitingPayment --> PaymentFailed
+    PaymentFailed --> AwaitingPayment
+    PaymentConfirmed --> Completed
+    Completed --> [*]
 ```
 
 ### Payment Design Principles
 
-1. Invoice creation must follow the required milestone approval.
-2. Invoice creation and invoice payment are separate events.
-3. A created or sent invoice must never be treated as paid.
-4. Payment status must be updated using verified payment information.
-5. Webhook events must be validated before processing.
-6. Duplicate webhook events must not cause duplicate payment updates.
-7. Payment and invoice state transitions must be persisted consistently.
+- Invoice creation must follow authorized milestone approval.
+- Payment processing is handled by PayPal.
+- Webhook events must be validated before updating payment records.
+- Duplicate events must not create duplicate financial records.
+- Financial operations should be traceable and auditable.
+- Payment states should reflect verified provider information.
 
-**Important:** DevFlow coordinates PayPal invoicing and payment tracking. Payment processing occurs through PayPal; DevFlow does not directly hold client funds.
+> **Important:** DevFlow is not an escrow service, bank, or financial custodian. It does not directly hold customer funds. AI assessments do not independently authorize financial transactions.
 
 ---
 
 ## User Roles
 
-### Client
-
-- Create and manage projects.
-- Define milestones and acceptance criteria.
-- Connect project requirements with development evidence.
-- Review AI-generated reports.
-- Approve or reject milestone completion.
-- Manage invoice and payment information.
-
-### Developer
-
-- Access assigned projects.
-- Connect GitHub repositories.
-- Share development progress through repository activity.
-- Review milestone requirements.
-- Respond to feedback and requested changes.
-- Track milestone and invoice status.
-
-### Project Administrator
-
-- Manage project members and permissions.
-- Monitor project activity.
-- Review workflow status.
-- Support project-level coordination.
-
----
-
-## Getting Started
-
-These instructions describe the intended local development setup. Commands and scripts may need adjustment to match the actual repository configuration.
-
-### Prerequisites
-
-Install the following:
-
-- Node.js (LTS version)
-- npm
-- Python 3.11 or later
-- PostgreSQL
-- Git
-- A GitHub developer application for OAuth
-- A PayPal developer account for sandbox integration
-
-### 1. Clone the Repository
-
-```bash
-git clone https://github.com/<your-username>/DevFlow.git
-cd DevFlow
-```
-
-### 2. Frontend Setup
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-### 3. Backend Setup
-
-Open another terminal:
-
-```bash
-cd backend
-npm install
-```
-
-Configure the backend environment variables before starting the server.
-
-If Prisma is configured:
-
-```bash
-npx prisma generate
-npx prisma migrate dev
-```
-
-Start the backend using the script defined in `package.json`, for example:
-
-```bash
-npm run dev
-```
-
-### 4. AI Service Setup
-
-Open another terminal:
-
-```bash
-cd ai-service
-python -m venv venv
-```
-
-Activate the environment.
-
-**Windows:**
-
-```bash
-venv\Scripts\activate
-```
-
-**Linux / macOS:**
-
-```bash
-source venv/bin/activate
-```
-
-Install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-Start the FastAPI service using the configured application entry point, for example:
-
-```bash
-uvicorn app.main:app --reload --port 8000
-```
-
-### 5. Database Setup
-
-Create a PostgreSQL database and configure the database connection string in the backend environment.
-
-Run the Prisma migrations after configuring the schema:
-
-```bash
-npx prisma migrate dev
-```
-
----
-
-## Environment Configuration
-
-Create environment files locally. Never commit real credentials or secrets.
-
-### Backend `.env`
-
-```env
-PORT=5000
-NODE_ENV=development
-
-DATABASE_URL=postgresql://username:password@localhost:5432/devflow
-
-JWT_SECRET=your_secure_secret
-
-FRONTEND_URL=http://localhost:5173
-AI_SERVICE_URL=http://localhost:8000
-
-GITHUB_CLIENT_ID=your_github_client_id
-GITHUB_CLIENT_SECRET=your_github_client_secret
-GITHUB_CALLBACK_URL=http://localhost:5000/api/github/callback
-
-PAYPAL_CLIENT_ID=your_paypal_client_id
-PAYPAL_CLIENT_SECRET=your_paypal_client_secret
-PAYPAL_BASE_URL=https://api-m.sandbox.paypal.com
-PAYPAL_WEBHOOK_ID=your_paypal_webhook_id
-```
-
-### AI Service `.env`
-
-```env
-LLM_API_KEY=your_llm_api_key
-BACKEND_API_URL=http://localhost:5000
-```
-
-Use the environment variable names expected by the actual application. The examples above are configuration placeholders, not working credentials.
-
----
-
-## Testing Strategy
-
-Testing is essential to ensure that project progress, AI analysis, approval decisions, and payment information remain reliable.
-
-### Frontend Testing
-
-- Component rendering.
-- Form validation.
-- Dashboard interactions.
-- Authentication flows.
-- Responsive layout behavior.
-- Approval workflow interactions.
-
-### Backend Testing
-
-- API request validation.
-- Authentication and authorization.
-- Project and milestone operations.
-- Database transactions.
-- GitHub integration.
-- PayPal invoice creation.
-- Webhook validation and idempotency.
-
-### AI Service Testing
-
-- Agreement extraction accuracy.
-- Structured output validation.
-- Evidence-to-requirement mapping.
-- Missing evidence identification.
-- Uncertainty and confidence handling.
-- Invalid and adversarial repository content.
-
-### Integration Testing
-
-- Frontend-to-backend communication.
-- Backend-to-AI service communication.
-- GitHub repository evidence retrieval.
-- Approval-to-invoice workflow.
-- PayPal webhook-to-payment status updates.
-
-### End-to-End Testing
-
-Verify the complete workflow:
-
-1. Create a project.
-2. Define project milestones.
-3. Connect a GitHub repository.
-4. Collect development evidence.
-5. Generate an AI verification report.
-6. Review and approve a milestone.
-7. Generate a PayPal invoice.
-8. Simulate or receive a verified payment event.
-9. Confirm that the dashboard reflects the correct payment status.
+| Role | Intended Responsibilities |
+|---|---|
+| Client | Define projects, review evidence, approve milestones, and complete payments |
+| Developer | Connect repositories, implement deliverables, and provide development evidence |
+| Authorized Reviewer | Review milestone assessments and record approval decisions |
+| System Services | Coordinate evidence processing, AI analysis, and payment-status updates |
+
+Role permissions must be enforced by backend authorization rather than relying exclusively on frontend controls.
 
 ---
 
 ## Security and Reliability
 
-DevFlow handles project information, repository access, approval decisions, and payment-related data. Security must be considered throughout the system.
+Security is a core architectural requirement, particularly because DevFlow interacts with development repositories and financial workflows.
 
-### Authentication and Authorization
+| Security Area | Design Requirement |
+|---|---|
+| Authentication | Secure identity and session management |
+| Authorization | Project-level and role-based access controls |
+| GitHub Integration | Least-privilege repository access |
+| Credential Management | Environment-based secret configuration |
+| AI Input Handling | Treat repository content as untrusted |
+| Human Approval | Mandatory authorization for milestone decisions |
+| Payment Webhooks | Signature and event verification |
+| Idempotency | Protection against duplicate financial operations |
+| Data Validation | Validate incoming requests and external events |
+| Auditability | Preserve important evidence and decision records |
 
-- Protect private API endpoints.
-- Enforce project-level access control.
-- Apply role-based permissions.
-- Secure user sessions and tokens.
+### Responsible AI
 
-### GitHub Security
+DevFlow's AI components are intended to assist decision-making, not replace it.
 
-- Use OAuth authorization.
-- Request only the permissions required.
-- Protect access tokens.
-- Avoid exposing repository credentials to the frontend.
-- Treat repository content as untrusted input.
+The system should communicate uncertainty, preserve evidence references, and avoid treating generated assessments as definitive proof of contractual completion.
 
-### AI Security
-
-- Validate AI responses against structured schemas.
-- Do not execute code or commands generated by an AI model.
-- Protect prompts and workflows from prompt injection.
-- Keep AI recommendations separate from authorization decisions.
-- Require human review for milestone approval.
-
-### Payment Security
-
-- Store PayPal credentials securely on the server.
-- Verify PayPal webhook authenticity.
-- Validate event types and resource identifiers.
-- Process webhook events idempotently.
-- Maintain auditable payment state transitions.
-- Never trust frontend-provided payment status.
-
-### Reliability
-
-- Use consistent database transactions.
-- Record important workflow events.
-- Handle external API failures gracefully.
-- Add retry mechanisms where appropriate.
-- Maintain clear error responses and application logs.
+These are design requirements and development objectives, not a claim of completed security certification or independent audit.
 
 ---
 
-## Development Roadmap
+## Getting Started
 
-DevFlow is planned as an incremental project, with each phase building on a stable foundation.
+### Prerequisites
 
-| Phase | Focus | Planned Deliverables |
-|---|---|---|
-| Phase 1 | Foundation | Repository setup, authentication, database, core backend |
-| Phase 2 | Project Management | Projects, members, agreements, milestones |
-| Phase 3 | GitHub Integration | OAuth, repository connection, evidence collection |
-| Phase 4 | AI Intelligence | Agreement analysis, milestone verification, reports |
-| Phase 5 | Approval Workflow | Human review, approval and rejection, audit history |
-| Phase 6 | PayPal Integration | Invoice generation, webhook verification, payment tracking |
-| Phase 7 | Integration and Quality | End-to-end testing, security checks, bug fixes |
-| Phase 8 | Product Refinement | UX improvements, performance, documentation, deployment |
+Before configuring the project locally, ensure that the relevant development tools are available:
 
-The roadmap describes intended development work; completion should be tracked against the actual implementation.
+- Git.
+- Node.js and npm.
+- Python.
+- PostgreSQL.
+- Docker and Docker Compose, where applicable.
+- GitHub integration credentials.
+- PayPal sandbox credentials.
+- Supported AI provider credentials.
+
+### 1. Clone the Repository
+
+```bash
+git clone https://github.com/Tharunnagabramhagna/DevFlow.git
+cd DevFlow
+```
+
+### 2. Review Project Configuration
+
+Inspect the root configuration and service-specific documentation before installing dependencies.
+
+```bash
+npm run
+```
+
+This displays the npm scripts available in the root package configuration.
+
+### 3. Configure Environment Variables
+
+Create a local environment file using the supplied template.
+
+For Linux, macOS, or Git Bash:
+
+```bash
+cp .env.example .env
+```
+
+For Windows PowerShell:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Populate the environment variables required by the services you intend to run.
+
+### 4. Install Dependencies
+
+Follow the dependency requirements defined in the root project and individual service directories.
+
+### 5. Configure the Database
+
+Review the database resources and Prisma configuration before applying database migrations.
+
+### 6. Configure External Integrations
+
+Use appropriate development credentials for GitHub, the configured AI provider, and PayPal.
+
+PayPal sandbox credentials should be used during development and testing.
+
+### 7. Start the Application
+
+Use the scripts defined in the current package configuration and service documentation to launch the required components.
+
+### Configuration References
+
+| Resource | Location |
+|---|---|
+| Environment template | [.env.example](./.env.example) |
+| Package configuration | [package.json](./package.json) |
+| Container configuration | [docker-compose.yml](./docker-compose.yml) |
+| Deployment configuration | [vercel.json](./vercel.json) |
+| Technical documentation | [docs/](./docs/) |
+
+Exact service commands and environment requirements may evolve as development progresses.
+
+Never commit real credentials, access tokens, API keys, or payment secrets to the repository.
+
+---
+
+## Testing Strategy
+
+DevFlow's testing strategy aims to validate individual components and integrated workflows.
+
+```mermaid
+flowchart BT
+    A[Unit Tests] --> B[Integration Tests]
+    B --> C[API Validation]
+    C --> D[End-to-End Testing]
+    D --> E[Security and Payment Validation]
+
+    style A fill:#334155,color:#ffffff
+    style B fill:#6366F1,color:#ffffff
+    style C fill:#8B5CF6,color:#ffffff
+    style D fill:#06B6D4,color:#ffffff
+    style E fill:#10B981,color:#ffffff
+```
+
+| Testing Category | Focus |
+|---|---|
+| Unit Testing | Individual functions and business logic |
+| Integration Testing | Communication between services |
+| API Testing | Request validation and authorization |
+| AI Evaluation | Evidence relevance and assessment quality |
+| Payment Testing | PayPal sandbox workflows |
+| Webhook Testing | Signature validation and duplicate events |
+| End-to-End Testing | Complete project-to-payment workflow |
+| Security Testing | Access control and credential protection |
+
+Testing resources are maintained in the [tests directory](./tests/).
+
+---
+
+## Development Status
+
+<div align="center">
+
+![Development](https://img.shields.io/badge/Development-Active-6366F1?style=for-the-badge)
+![Architecture](https://img.shields.io/badge/Architecture-Modular-06B6D4?style=for-the-badge)
+![Release](https://img.shields.io/badge/Release-Pre_Production-F59E0B?style=for-the-badge)
+
+</div>
+
+DevFlow is an actively evolving project.
+
+The repository contains the foundational application structure, frontend and backend resources, AI service directory, database resources, documentation, testing resources, and deployment configuration.
+
+The presence of a component in the repository does not necessarily indicate complete integration or production readiness.
+
+### Development Roadmap
+
+#### Phase 1 — Project Foundation
+
+- [x] Establish project repository.
+- [x] Define product vision and architecture.
+- [x] Establish modular repository organization.
+- [x] Add environment configuration template.
+- [x] Add container and deployment configuration.
+- [x] Establish project documentation.
+
+#### Phase 2 — Core Application
+
+- [ ] Complete and validate authentication workflows.
+- [ ] Validate project and milestone management.
+- [ ] Finalize role-based access control.
+- [ ] Validate database persistence.
+- [ ] Complete integrated dashboard workflows.
+
+#### Phase 3 — AI Intelligence
+
+- [ ] Validate agreement extraction.
+- [ ] Complete evidence-to-requirement mapping.
+- [ ] Evaluate milestone assessment quality.
+- [ ] Improve explainable verification reports.
+- [ ] Validate human review workflows.
+
+#### Phase 4 — Payment Integration
+
+- [ ] Validate approval-linked invoice generation.
+- [ ] Complete PayPal sandbox workflow testing.
+- [ ] Validate webhook signature verification.
+- [ ] Test duplicate-event protection.
+- [ ] Validate payment-state synchronization.
+
+#### Phase 5 — Production Readiness
+
+- [ ] Comprehensive end-to-end testing.
+- [ ] Security assessment.
+- [ ] Performance optimization.
+- [ ] Monitoring and observability.
+- [ ] Deployment hardening.
+- [ ] Production integration validation.
+
+Unchecked items represent completion or validation milestones, not necessarily features that have never been started.
+
+---
+
+## Innovation and Differentiation
+
+DevFlow's differentiation lies in connecting multiple stages of software collaboration into a unified, evidence-driven workflow.
+
+```mermaid
+flowchart TD
+    A[DevFlow Innovation] --> B[Development Evidence]
+    A --> C[AI Intelligence]
+    A --> D[Human Governance]
+    A --> E[Payment Orchestration]
+
+    B --> F[Transparent Progress]
+    C --> G[Explainable Assessments]
+    D --> H[Accountable Decisions]
+    E --> I[Coordinated Payments]
+
+    F --> J[Trusted Collaboration]
+    G --> J
+    H --> J
+    I --> J
+
+    style A fill:#6366F1,color:#ffffff
+    style C fill:#8B5CF6,color:#ffffff
+    style D fill:#06B6D4,color:#ffffff
+    style E fill:#003087,color:#ffffff
+    style J fill:#10B981,color:#ffffff
+```
+
+### Key Differentiators
+
+- Development evidence connected to milestone requirements.
+- AI-assisted analysis with explainable recommendations.
+- Human-controlled financial authorization.
+- Approval-linked PayPal invoicing.
+- Modular architecture supporting future integrations.
+- Centralized development-to-payment visibility.
+
+DevFlow is not simply a project management tool, an AI chatbot, or a payment dashboard. Its proposed value comes from connecting these capabilities within a coordinated workflow.
+
+---
+
+## Target Users and Use Cases
+
+| Target User | Potential Application |
+|---|---|
+| Freelance Developers | Document milestone progress and coordinate invoicing |
+| Startup Teams | Improve visibility into outsourced development |
+| Software Agencies | Manage client-facing deliverables and approvals |
+| Independent Clients | Review development evidence before milestone approval |
+| Distributed Teams | Centralize development and review information |
+| Contract-Based Projects | Associate agreed deliverables with payment workflows |
+
+---
+
+## Expected Impact
+
+DevFlow aims to deliver value across three dimensions.
+
+### For Developers
+
+- Clearer milestone expectations.
+- Better visibility into completed work.
+- Reduced repetitive progress reporting.
+- More organized approval and invoicing workflows.
+
+### For Clients
+
+- Easier access to relevant development evidence.
+- Improved understanding of milestone progress.
+- Structured review and approval mechanisms.
+- Better visibility into invoice and payment status.
+
+### For Organizations
+
+- More traceable collaboration processes.
+- Reduced administrative fragmentation.
+- Improved project oversight.
+- A foundation for scalable development coordination.
+
+These are intended benefits. Quantitative impact measurements require real-world evaluation.
 
 ---
 
 ## Future Enhancements
 
-DevFlow is designed with room for additional capabilities.
-
-Potential future improvements include:
-
-- Support for additional version-control platforms.
-- More advanced agreement parsing.
-- Custom milestone templates.
-- Enhanced AI evidence explainability.
-- Automated project progress summaries.
-- Notifications and reminders.
-- Project analytics and reporting.
-- Additional payment-provider integrations.
-- Advanced audit logs.
-- Team collaboration features.
-- Configurable approval policies.
+| Enhancement | Potential Value |
+|---|---|
+| Advanced Evidence Intelligence | Deeper contextual analysis of development activity |
+| CI/CD Integration | Incorporate build and test evidence |
+| Multi-Repository Projects | Support larger development ecosystems |
+| Advanced Analytics | Visualize milestone and project performance |
+| Notification System | Improve communication around approvals and invoices |
+| Additional Platform Integrations | Expand beyond GitHub |
+| Explainability Improvements | Strengthen evidence-linked AI reporting |
+| Organization Workspaces | Support larger teams and agencies |
+| Audit History | Improve decision and event traceability |
+| Advanced Agreement Intelligence | Handle more complex project requirements |
 
 ---
 
-## Team Members
+## Repository Analytics
 
-DevFlow is developed through collaboration across backend engineering, AI integration, frontend development, database design, and system integration.
+<div align="center">
 
-| Team Member | Responsibility |
-|---|---|
-| Tharun | Backend architecture, AI agents/LLMs, API integrations |
-| Sowjanya | Frontend development, UI/UX improvements, product experience |
-| Surya | Bug fixes, cross-team integration, testing, deployment |
-| Ram Nallam | Database schema, data models, persistence, JDBC integration |
+![Repository Size](https://img.shields.io/github/repo-size/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=6366F1)
+![Last Commit](https://img.shields.io/github/last-commit/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=10B981)
+![Top Language](https://img.shields.io/github/languages/top/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=3178C6)
+
+![Stars](https://img.shields.io/github/stars/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=F59E0B)
+![Forks](https://img.shields.io/github/forks/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=8B5CF6)
+![Contributors](https://img.shields.io/github/contributors/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=06B6D4)
+
+![Open Issues](https://img.shields.io/github/issues/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=6366F1)
+![Pull Requests](https://img.shields.io/github/issues-pr/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=06B6D4)
+![Commit Activity](https://img.shields.io/github/commit-activity/m/Tharunnagabramhagna/DevFlow?style=for-the-badge&color=10B981)
+
+<br/>
+
+[View Commit History](https://github.com/Tharunnagabramhagna/DevFlow/commits/main/) •
+[View Contributors](https://github.com/Tharunnagabramhagna/DevFlow/graphs/contributors) •
+[View Insights](https://github.com/Tharunnagabramhagna/DevFlow/pulse)
+
+</div>
+
+Repository metrics are generated dynamically through GitHub and Shields.io.
+
+---
+
+## Buildathon 1.0
+
+<div align="center">
+
+![Hackathon](https://img.shields.io/badge/Buildathon-1.0-6366F1?style=for-the-badge)
+![FinTech](https://img.shields.io/badge/Track-FinTech-06B6D4?style=for-the-badge)
+![AI](https://img.shields.io/badge/Innovation-Artificial_Intelligence-8B5CF6?style=for-the-badge)
+![Productivity](https://img.shields.io/badge/Focus-Developer_Productivity-10B981?style=for-the-badge)
+
+</div>
+
+DevFlow brings together artificial intelligence, financial technology, and developer productivity to address a practical software collaboration challenge.
+
+The project emphasizes:
+
+- Real-world problem relevance.
+- Technical feasibility.
+- Responsible AI integration.
+- Evidence-driven decision support.
+- Human-controlled payment workflows.
+- Modular and extensible architecture.
+- Long-term product potential.
+
+---
+
+## Meet the Team
+
+<div align="center">
+
+### The Minds Behind DevFlow
+
+| Team Member | Project |
+|:---:|:---:|
+| Satrasala Tharun | DevFlow |
+| Sowjanya | DevFlow |
+| Surya | DevFlow |
+| Ram Nallam | DevFlow |
+
+<br/>
+
+<a href="https://github.com/Tharunnagabramhagna/DevFlow/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=Tharunnagabramhagna/DevFlow" alt="DevFlow GitHub Contributors"/>
+</a>
+
+**United by innovation. Driven by engineering. Focused on impact.**
+
+</div>
 
 ---
 
 ## Contributing
 
-Contributions and suggestions are welcome.
+Contributions, technical feedback, bug reports, and improvement suggestions are welcome.
 
-To contribute:
+### Contribution Workflow
 
 1. Fork the repository.
-2. Create a feature branch.
-3. Make focused changes.
-4. Test your implementation.
-5. Commit your changes with meaningful messages.
-6. Open a pull request describing the changes.
-
-Example:
+2. Create a dedicated feature branch.
+3. Implement and test your changes.
+4. Commit changes with a meaningful message.
+5. Push your branch.
+6. Open a pull request for review.
 
 ```bash
-git checkout -b feature/your-feature-name
-
+git checkout -b feature/your-feature
 git add .
-
 git commit -m "feat: add your feature"
-
-git push origin feature/your-feature-name
+git push origin feature/your-feature
 ```
 
-Please keep contributions consistent with the existing architecture and coding conventions.
+### Contribution Guidelines
+
+- Maintain existing architectural conventions.
+- Write clean and understandable code.
+- Validate changes before submission.
+- Document significant architectural modifications.
+- Avoid committing credentials or sensitive information.
+- Preserve authorization and payment security boundaries.
+- Clearly explain the purpose of each pull request.
 
 ---
 
 ## License
 
-This project is intended to be released under the **MIT License**.
+This project is distributed under the **MIT License**.
 
-Add a `LICENSE` file containing the MIT License text before describing the repository as officially licensed under MIT.
+See the [LICENSE](./LICENSE) file for complete licensing information.
+
+External platforms, APIs, trademarks, and services remain subject to their respective terms and policies.
 
 ---
 
-## Closing
+## Acknowledgements
 
-DevFlow aims to make software development collaborations more transparent by connecting project requirements, real development evidence, human decisions, and payment workflows.
+DevFlow builds upon the capabilities of established technologies and developer ecosystems.
 
-We believe that completed work should be easier to understand, milestone decisions should be evidence-based, and payment coordination should be transparent.
+- GitHub — Development collaboration and repository infrastructure.
+- PayPal — Payment processing and invoicing infrastructure.
+- React and TypeScript — Modern application development.
+- Node.js and Express — Backend application services.
+- Python and FastAPI — AI service development.
+- PostgreSQL and Prisma — Structured data management.
+- Docker and Vercel — Development and deployment infrastructure.
+- The open-source community — Tools, libraries, and engineering knowledge.
 
-**DevFlow — From Code to Cash.**
+---
 
-<p align="center">
-  Built with a focus on AI, transparency, and trust.
-</p>
+## Disclaimer
+
+DevFlow is currently an actively developed software project.
+
+It is not a licensed financial institution, escrow provider, or payment custodian.
+
+AI-generated reports are intended to support human decisions and should not be treated as definitive proof of contractual completion.
+
+Production use involving financial transactions requires appropriate security validation, integration testing, compliance review, and adherence to applicable platform policies.
+
+---
+
+<div align="center">
+
+# From Code to Cash.
+
+### Building a more transparent connection between software development and payments.
+
+**Evidence-Driven. AI-Assisted. Human-Controlled.**
+
+<br/>
+
+[![Explore DevFlow](https://img.shields.io/badge/Explore_DevFlow-6366F1?style=for-the-badge&logo=vercel&logoColor=white)](https://dev-flow-4g7o.vercel.app/)
+[![GitHub](https://img.shields.io/badge/View_on_GitHub-181717?style=for-the-badge&logo=github)](https://github.com/Tharunnagabramhagna/DevFlow)
+[![Star Repository](https://img.shields.io/badge/Star_This_Repository-F59E0B?style=for-the-badge&logo=github&logoColor=white)](https://github.com/Tharunnagabramhagna/DevFlow)
+
+<br/>
+
+![Visitors](https://visitor-badge.laobi.icu/badge?page_id=Tharunnagabramhagna.DevFlow)
+
+**Designed and developed by Team DevFlow**
+
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F172A,50:6366F1,100:06B6D4&height=130&section=footer" width="100%"/>
+
+</div>

@@ -4,7 +4,7 @@ import { DeliveryWorkspace } from '@/delivery/DeliveryWorkspace';
 import { Sidebar } from './Sidebar';
 import { SidebarProvider, useSidebar } from '@/contexts/SidebarContext';
 import { useAuth } from '@/contexts/AuthContext';
-import { CommandPalette, AmbientBackground } from '@/components/common';
+import { CommandPalette } from '@/components/common';
 
 const AppLayoutInner: React.FC = () => {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
@@ -13,11 +13,12 @@ const AppLayoutInner: React.FC = () => {
   const { isGuest, isClient, effectiveRole, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const delivery = !isGuest && /^\/(dashboard|delivery|projects|invitations|milestones|evidence|agents|verification|milestone-verification|invoices|payments)(\/|$)/.test(location.pathname);
 
-  // Global Ctrl+K / Cmd+K shortcut listener
+  // Keep the command palette on the tools that already used it.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (!delivery && !isMobileOpen && (e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setIsCommandPaletteOpen((prev) => !prev);
       }
@@ -25,7 +26,7 @@ const AppLayoutInner: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [delivery, isMobileOpen]);
 
   // Close mobile sidebar whenever route changes and surface any role-guard notice
   useEffect(() => {
@@ -35,12 +36,6 @@ const AppLayoutInner: React.FC = () => {
       setRestrictedNotice(state.restrictedFrom);
     }
   }, [location.pathname, location.state, closeMobileSidebar]);
-
-  // Keep the original sample screens behind the guest banner. All signed-in delivery
-  // links go through one workspace with explicit project and revision selection.
-  if (!isGuest && /^\/(dashboard|delivery|projects|invitations|milestones|evidence|agents|verification|milestone-verification|invoices|payments)(\/|$)/.test(location.pathname)) {
-    return <DeliveryWorkspace key={location.pathname} />;
-  }
 
   const roleSignupPath =
     effectiveRole === 'DEVELOPER' ? '/signup/developer' : '/signup/client';
@@ -52,35 +47,33 @@ const AppLayoutInner: React.FC = () => {
         : '/login';
 
   return (
-    <div className="fixed inset-0 z-30 flex bg-transparent text-[#0F172A] dark:text-[#F8FAFC] font-sans antialiased overflow-hidden select-none">
-      {/* Dynamic Ambient Gradient Glass Lighting Layer */}
-      <AmbientBackground />
-
-      {/* 1. SINGLE SHARED COLLAPSIBLE DARK NAVY SIDEBAR */}
+    <div className="ws-shell">
+      {delivery && !isMobileOpen && <a className="ws-skip" href="#workspace-main" onClick={event => {
+        event.preventDefault();
+        document.getElementById("workspace-main")?.focus();
+      }}>Skip to content</a>}
       <Sidebar />
 
       {/* 2. SHARED MOBILE BACKDROP OVERLAY */}
       {isMobileOpen && (
         <div
           onClick={closeMobileSidebar}
-          className="fixed inset-0 z-40 bg-black/60 backdrop-blur-xs lg:hidden"
+          className="ws-scrim"
         />
       )}
 
       {/* 3. MAIN CONTENT VIEWPORT */}
-      <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+      <div className="ws-content" ref={node => { if (node) node.inert = isMobileOpen; }}>
         {/* Top Guest Mode Notice Banner */}
         {isGuest && (
           <div className="bg-teal-50 dark:bg-gradient-to-r dark:from-teal-950/95 dark:via-[#0A1D2D]/95 dark:to-blue-950/95 border-b border-teal-200 dark:border-teal-500/30 px-3 sm:px-5 py-2 flex items-center justify-between text-xs shrink-0 z-20 backdrop-blur-md shadow-xs">
             <div className="flex items-center gap-2 truncate pr-2">
-              <span className="w-2 h-2 rounded-full bg-teal-500 dark:bg-teal-400 animate-pulse shrink-0" />
+              <span className="w-2 h-2 rounded-full bg-teal-500 dark:bg-teal-400 shrink-0" />
               <span className="font-semibold text-teal-700 dark:text-teal-300 uppercase tracking-wider text-[10px] px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-500/20 border border-teal-300 dark:border-teal-500/40 shrink-0 font-mono">
                 {isClient ? 'Demo / Client' : 'Demo / Developer'}
               </span>
-              <span className="text-teal-900 dark:text-slate-300 truncate text-xs">
-                {isClient
-                  ? 'You are exploring DevFlow from a Client perspective (demonstration mode). Sign in to unlock full functionality.'
-                  : 'You are exploring DevFlow from a Developer perspective (demonstration mode). Sign in to unlock full functionality.'}
+              <span className="hidden md:inline text-teal-900 dark:text-slate-300 truncate text-xs">
+                Sample data. Sign in to use your own workspace.
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
@@ -119,14 +112,18 @@ const AppLayoutInner: React.FC = () => {
             </button>
           </div>
         )}
-        <div className="flex-1 min-w-0 h-full overflow-hidden relative flex flex-col">
-          <Outlet />
-        </div>
+        {delivery ? (
+          <DeliveryWorkspace key={location.pathname} />
+        ) : (
+          <div className="ws-pages flex-1 min-w-0 h-full overflow-hidden relative flex flex-col">
+            <Outlet context={{ openSearch: () => setIsCommandPaletteOpen(true) }} />
+          </div>
+        )}
       </div>
 
       {/* Global Command Palette */}
       <CommandPalette
-        isOpen={isCommandPaletteOpen}
+        isOpen={!delivery && isCommandPaletteOpen}
         onClose={() => setIsCommandPaletteOpen(false)}
       />
     </div>

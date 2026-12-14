@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { devFlowApi } from '@/services/api';
@@ -918,12 +918,12 @@ export const DashboardPage: React.FC = () => {
           </div>
         </section>
 
-        {/* 5 KPI Summary Cards */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        {/* Workspace metrics */}
+        <section className="ws-metrics" aria-label="Workspace metrics">
           {/* Card 1 */}
-          <div
-            onClick={() => navigate('/projects')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-blue-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={'/projects'}
+            className="ws-metric border border-[#1E293B] hover:border-blue-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Active Projects' : 'Assigned Projects'}</span>
@@ -937,12 +937,12 @@ export const DashboardPage: React.FC = () => {
                 {displayProjects.filter((p) => p.githubRepoOwner).length} linked repos
               </span>
             </div>
-          </div>
+          </Link>
 
           {/* Card 2 */}
-          <div
-            onClick={() => navigate('/milestones')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-slate-700 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={'/milestones'}
+            className="ws-metric border border-[#1E293B] hover:border-slate-700 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Active Milestones' : 'Total Milestones'}</span>
@@ -956,12 +956,12 @@ export const DashboardPage: React.FC = () => {
                 {telemetry?.approvedMilestonesCount ?? 0} approved
               </span>
             </div>
-          </div>
+          </Link>
 
           {/* Card 3 */}
-          <div
-            onClick={() => navigate('/verification')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-amber-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={'/verification'}
+            className="ws-metric border border-[#1E293B] hover:border-amber-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Pending Review' : 'Deliverables in Review'}</span>
@@ -975,12 +975,12 @@ export const DashboardPage: React.FC = () => {
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
               )}
             </div>
-          </div>
+          </Link>
 
           {/* Card 4 */}
-          <div
-            onClick={() => navigate(isClient ? '/payments' : '/invoices')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-slate-700 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={isClient ? '/payments' : '/invoices'}
+            className="ws-metric border border-[#1E293B] hover:border-slate-700 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Total Paid' : 'Pending Earnings'}</span>
@@ -996,12 +996,12 @@ export const DashboardPage: React.FC = () => {
                 +{formatMoney(devHeldPayouts, currency)} held for payout
               </p>
             )}
-          </div>
+          </Link>
 
           {/* Card 5 */}
-          <div
-            onClick={() => navigate(isClient ? '/invoices' : '/payments')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-emerald-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={isClient ? '/invoices' : '/payments'}
+            className="ws-metric border border-[#1E293B] hover:border-emerald-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Pending Invoices' : 'Received Payouts'}</span>
@@ -1016,7 +1016,7 @@ export const DashboardPage: React.FC = () => {
                 {formatMoney(isClient ? clientPendingAmount : devReceivedPayouts, currency)}
               </span>
             </div>
-          </div>
+          </Link>
         </section>
 
         {/* Main 2-Column Responsive Split */}
@@ -1076,7 +1076,7 @@ export const DashboardPage: React.FC = () => {
                   )}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="ws-overview-projects overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-[#1E293B] text-[10px] font-semibold uppercase tracking-wider text-slate-500">
@@ -1112,9 +1112,9 @@ export const DashboardPage: React.FC = () => {
                             className="hover:bg-white/[0.02] transition-colors cursor-pointer group"
                           >
                             <td className="py-3.5 px-5 font-medium text-white">
-                              <div className="group-hover:text-blue-400 transition-colors">
+                              <Link to="/projects" onClick={event => event.stopPropagation()} className="group-hover:text-blue-400 transition-colors">
                                 {proj.title}
-                              </div>
+                              </Link>
                               <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
                                 {hasRepo ? (
                                   <>
@@ -1131,8 +1131,8 @@ export const DashboardPage: React.FC = () => {
                                 )}
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 text-slate-300">{counterparty}</td>
-                            <td className="py-3.5 px-4 w-32">
+                            <td data-label={isClient ? 'Lead developer' : 'Client'} className="py-3.5 px-4 text-slate-300">{counterparty}</td>
+                            <td data-label="Progress" className="py-3.5 px-4 w-32">
                               <div className="flex items-center gap-2">
                                 <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
                                   <div
@@ -1147,13 +1147,13 @@ export const DashboardPage: React.FC = () => {
                                 </span>
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 text-slate-300 max-w-[180px] truncate">
+                            <td data-label="Deliverable" className="py-3.5 px-4 text-slate-300 max-w-[180px] truncate">
                               {proj.currentDeliverable || 'No milestones yet'}
                             </td>
-                            <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
+                            <td data-label="Target date" className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
                               {formatShortDate(proj.targetDate)}
                             </td>
-                            <td className="py-3.5 px-5 text-right">
+                            <td data-label="Status" className="py-3.5 px-5 text-right">
                               <span
                                 className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${statusColor}`}
                               >
@@ -1169,30 +1169,19 @@ export const DashboardPage: React.FC = () => {
               )}
             </div>
 
-            {/* Autonomous Verification Agents Section */}
+            {/* Verification workspace */}
             <div className="bg-[#0B1220] border border-[#1E293B] rounded-xl p-5 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-purple-400" />
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-white">
-                    Autonomous Verification Agents
+                    Verification workspace
                   </h3>
                 </div>
                 <div className="flex items-center gap-2">
                   <span
-                    className={`text-[10px] font-mono px-2.5 py-1 rounded border ${
-                      isGuest
-                        ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                        : telemetry?.integrations?.ai?.liveMode
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                          : 'bg-[#111C30] text-slate-400 border-[#26344B]'
-                    }`}
-                  >
-                    {isGuest
-                      ? 'Demo Simulation'
-                      : telemetry?.integrations?.ai?.liveMode
-                        ? `Gemini Live (${telemetry?.integrations?.ai?.provider})`
-                        : 'Fallback Provider Active'}
+                    className={"ws-status" + (isGuest ? " ws-status-demo" : "")}>
+                    {isGuest ? "Demo simulation" : "Manual review"}
                   </span>
                   <button
                     type="button"
@@ -1205,7 +1194,7 @@ export const DashboardPage: React.FC = () => {
               </div>
 
               <p className="text-xs text-slate-400 leading-relaxed">
-                AI agents inspect submitted code evidence against milestone acceptance criteria. Human client sign-off is required prior to invoicing and payout movement.
+                The client reviews submitted evidence against the milestone criteria. Approved revisions unlock an internal invoice preview.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -1217,7 +1206,7 @@ export const DashboardPage: React.FC = () => {
                         ? 'text-rose-300 bg-rose-500/10 border-rose-500/30'
                         : agent.status === 'UNAVAILABLE'
                           ? 'text-amber-300 bg-amber-500/10 border-amber-500/30'
-                          : 'text-slate-400 bg-slate-800/80 border-slate-700';
+                          : 'ws-status-muted';
 
                   const accentColors = [
                     'text-blue-400',
@@ -1227,10 +1216,10 @@ export const DashboardPage: React.FC = () => {
                   ];
 
                   return (
-                    <div
+                    <Link
                       key={agent.agentType}
-                      onClick={() => navigate('/agents')}
-                      className="bg-[#0F172A] border border-[#1E293B] hover:border-blue-500/40 rounded-xl p-4 flex flex-col justify-between transition-all cursor-pointer group"
+                      to="/agents"
+                      className="ws-agent border rounded-xl p-4 flex flex-col justify-between group"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-mono font-semibold text-slate-400">
@@ -1265,7 +1254,7 @@ export const DashboardPage: React.FC = () => {
                             : `${agent.totalRuns} runs`}
                         </span>
                       </div>
-                    </div>
+                    </Link>
                   );
                 })}
               </div>
@@ -1289,7 +1278,7 @@ export const DashboardPage: React.FC = () => {
                       ? 'text-amber-300 bg-amber-500/10 border-amber-500/25'
                       : telemetry?.integrations?.paypal?.configured
                         ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
-                        : 'text-slate-400 bg-slate-800/80 border-slate-700'
+                        : 'ws-status-muted'
                   }`}
                 >
                   {isGuest
@@ -1417,7 +1406,7 @@ export const DashboardPage: React.FC = () => {
               ) : (
                 <div className="h-28 rounded-lg border border-dashed border-[#1E293B] bg-[#080D18]/60 flex flex-col items-center justify-center text-center px-4">
                   <span className="text-[11px] font-medium text-slate-400">
-                    No financial transactions in this window
+                    No transactions in this period
                   </span>
                   <span className="text-[10px] text-slate-500 mt-0.5">
                     Real chart data appears after approved milestones or settled payments.

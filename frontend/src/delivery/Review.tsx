@@ -5,6 +5,8 @@ import {
   ArrowRight,
   Check,
   ClipboardList,
+  Clock3,
+  ReceiptText,
   FileText,
   GitCommitHorizontal,
   Link2,
@@ -158,7 +160,7 @@ function Draft({ data: d, api, run, busy }: Actions & { data: Delivery }) {
 function Decide({ data, revision, api, run, busy }: Actions & { data: Delivery; revision: Revision }) {
   const [feedback, setFeedback] = useState('');
   return (
-    <section className="df-panel df-block">
+    <section className="df-panel df-block df-decision">
       <h2>Client decision</h2>
       <p>
         Review revision {revision.number} against each criterion. Approval locks this delivery and unlocks an
@@ -170,12 +172,13 @@ function Decide({ data, revision, api, run, busy }: Actions & { data: Delivery; 
           rows={2}
           value={feedback}
           maxLength={2000}
+          aria-describedby="feedback-hint"
           onChange={(e) => setFeedback(e.target.value)}
           placeholder="Describe any changes needed, or leave an optional approval note."
         />
       </label>
       <div className="df-footer">
-        <small>Changes require at least 5 characters of feedback.</small>
+        <small id="feedback-hint">Changes require at least 5 characters of feedback.</small>
         <div className="df-actions">
           <button
             disabled={busy || feedback.trim().length < 5}
@@ -225,9 +228,9 @@ export function Review(props: Actions & { data: Delivery }) {
   const previous = revision ? d.revisions.find((r) => r.number === revision.number - 1) : current;
   return (
     <>
-      <div className="df-heading">
+      <div className="df-heading df-review-title">
         <div>
-          <span className="df-kicker">Milestone · {d.id.slice(0, 8)}</span>
+          <span className="df-kicker"><ClipboardList aria-hidden="true" /> Delivery review</span>
           <h1>{terms.title}</h1>
           <div className="df-actions">
             <Status status={revision?.approval?.decision || d.status} />
@@ -249,7 +252,8 @@ export function Review(props: Actions & { data: Delivery }) {
         </div>
       </div>
       {!!current && (
-        <div className="df-history" aria-label="Delivery history">
+        <div className="df-history" role="group" aria-label="Delivery history">
+          <span className="df-history-label"><Clock3 aria-hidden="true" /> Revisions</span>
           {editing && (
             <button aria-pressed={!revision} onClick={() => setSelected(undefined)}>
               Current draft
@@ -264,7 +268,7 @@ export function Review(props: Actions & { data: Delivery }) {
         </div>
       )}
       {viewingPast && (
-        <p className="df-info">
+        <p className="df-info df-context">
           Read-only history.{' '}
           <button className="df-link" onClick={() => setSelected(undefined)}>
             Return to current delivery
@@ -280,7 +284,7 @@ export function Review(props: Actions & { data: Delivery }) {
           <ol>
             {terms.requirements.map((r, i) => (
               <li key={i}>
-                <span className="df-number">{String(i + 1).padStart(2, '0')}</span>
+                <span className="df-number" aria-hidden="true">{i + 1}</span>
                 {r}
               </li>
             ))}
@@ -316,8 +320,8 @@ export function Review(props: Actions & { data: Delivery }) {
       )}
       {!viewingPast &&
         (approved ? (
-          <div className="df-panel df-row">
-            <strong>Ready for internal preview</strong>
+          <div className="df-panel df-row df-preview-ready">
+            <div><h2><Check aria-hidden="true" /> Ready for internal preview</h2><p>Revision {current.number} was approved by the client.</p></div>
             <Link className="df-primary" to={'/delivery/' + d.projectId + '/' + d.id + '/preview'}>
               Preview invoice <ArrowRight />
             </Link>
@@ -346,7 +350,7 @@ export function Invoice({ data: p }: { data: Preview }) {
     <article className="df-panel df-invoice">
       <div className="df-heading">
         <div>
-          <span className="df-kicker">Internal document</span>
+          <span className="df-kicker"><ReceiptText aria-hidden="true" /> Internal document</span>
           <h1>Invoice preview</h1>
         </div>
         <span className="df-pill">Not sent</span>
@@ -361,6 +365,7 @@ export function Invoice({ data: p }: { data: Preview }) {
           <h2>{p.clientName}</h2>
         </div>
       </div>
+      <div className="df-invoice-labels"><span>Deliverable</span><span>Amount</span></div>
       <div className="df-row">
         <div>
           <small>{p.projectTitle}</small>
@@ -370,7 +375,7 @@ export function Invoice({ data: p }: { data: Preview }) {
         <strong>{money(p)}</strong>
       </div>
       <div className="df-total">
-        Total <strong>{money(p)}</strong>
+        <span>Total</span> <strong>{money(p)}</strong>
       </div>
       <section className="df-feedback df-APPROVED">
         <strong>

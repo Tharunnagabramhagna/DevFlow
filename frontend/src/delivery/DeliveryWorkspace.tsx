@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, matchPath, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, ChevronDown, ChevronRight, Folder, Plus, RefreshCw } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleAlert, Folder, FolderKanban, Plus, RefreshCw, UsersRound } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
+import { useSidebar } from '@/contexts/SidebarContext';
+import { MobileMenuTrigger } from '@/components/layout/Sidebar';
 import { deliveryApi, Index, message, Project, RequestError, Screen } from './api';
 import { Invoice, money, Review, Status } from './Review';
 import './delivery.css';
@@ -14,7 +16,8 @@ export type Actions = {
 const home = '/delivery';
 const projectPath = (id: string) => home + '/' + id;
 export function DeliveryWorkspace() {
-  const { token, user, logout, isClient } = useAuth();
+  const { token } = useAuth();
+  const { openMobileSidebar } = useSidebar();
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const params: { projectId?: string; milestoneId?: string } =
@@ -89,86 +92,38 @@ export function DeliveryWorkspace() {
     }
   };
   const actions = { api, run, busy: busy || stale };
+  const projectTitle = screen?.kind === 'project' ? screen.data.title
+    : screen?.kind === 'delivery' ? screen.data.project.title
+    : screen?.kind === 'preview' ? screen.data.projectTitle : 'Project';
   return (
     <div className="df">
       <header className="df-nav">
-        <div className="df-line">
-          <Link to={home} className="df-brand">
-            <img src="/devflow-symbol.jpg" alt="" width={30} height={30} />
-            DevFlow
-          </Link>
-          <Link className="df-active" to={home}>
-            Delivery
-          </Link>
-          <details className="df-menu">
-            <summary>
-              Workspace <ChevronDown size={14} />
-            </summary>
-            <nav>
-              <Link to="/overview">Overview</Link>
-              <Link to="/notifications">Notifications</Link>
-              <Link to="/repository-projects">Repositories</Link>
-              <Link to="/integrations">Integrations</Link>
-              <Link to="/analytics">Analytics</Link>
-              {isClient ? (
-                <>
-                  <Link to="/find-developers">Find developers</Link>
-                  <Link to="/talent-pipeline">Talent pipeline</Link>
-                </>
-              ) : (
-                <>
-                  <Link to="/career-profile">Resume studio</Link>
-                  <Link to="/opportunities">Opportunities</Link>
-                  <Link to="/my-applications">Applications</Link>
-                </>
-              )}
-              <Link to="/settings">Settings</Link>
-              <button
-                onClick={async () => {
-                  await logout();
-                  navigate('/login', { replace: true });
-                }}
-              >
-                Sign out
-              </button>
-            </nav>
-          </details>
-          <div className="df-person">
-            <b>{user?.name?.slice(0, 1)}</b>
-            <span>
-              {user?.name}
-              <small>{isClient ? 'Client' : 'Developer'}</small>
-            </span>
-          </div>
-        </div>
-      </header>
-      <main className="df-wrap">
-        <div className="df-crumb">
-          <Link to={home}>Projects</Link>
+        <nav className="df-crumb" aria-label="Breadcrumb" data-depth={preview ? "preview" : milestoneId ? "review" : undefined}>
+          <MobileMenuTrigger onClick={openMobileSidebar} />
+          <Link className="df-root-crumb" to={home} aria-current={!projectId ? "page" : undefined}>Projects</Link>
           {projectId && (
             <>
-              <ChevronRight />
-              <Link to={projectPath(projectId)}>
-                {screen?.kind === 'project'
-                  ? screen.data.title
-                  : screen?.kind === 'delivery'
-                    ? screen.data.project.title
-                    : screen?.kind === 'preview'
-                      ? screen.data.projectTitle
-                      : 'Project'}
+              <ChevronRight className="df-project-separator" aria-hidden="true" />
+              <Link className="df-project-crumb" to={projectPath(projectId)} aria-current={!milestoneId ? "page" : undefined}>
+                {projectTitle}
               </Link>
             </>
           )}
           {milestoneId && (
             <>
-              <ChevronRight />
-              <Link to={projectPath(projectId) + '/' + milestoneId}>Delivery review</Link>
+              <ChevronRight className="df-review-separator" aria-hidden="true" />
+              <Link to={projectPath(projectId) + "/" + milestoneId} aria-current={!preview ? "page" : undefined}>
+                Delivery review
+              </Link>
             </>
           )}
+          {preview && <><ChevronRight aria-hidden="true" /><span aria-current="page">Invoice preview</span></>}
           <button className="df-sync" aria-label="Refresh" title="Refresh" disabled={busy} onClick={refresh}>
             <RefreshCw />
           </button>
-        </div>
+        </nav>
+      </header>
+      <main className="df-wrap" id="workspace-main" tabIndex={-1}>
         {notice && (
           <p className="df-success" role="status">
             {notice}
@@ -176,12 +131,16 @@ export function DeliveryWorkspace() {
         )}
         {(failure || error) && (
           <div role="alert" tabIndex={-1} className="df-error">
+            <CircleAlert aria-hidden="true" />
+            <div>
             {stale && <strong>Review out of date. </strong>}
-            {failure || error} <button onClick={refresh}>{stale ? 'Reload latest' : 'Retry loading'}</button>
+            {failure || error}
+            </div>
+            <button onClick={refresh}>{stale ? 'Reload latest' : 'Retry loading'}</button>
           </div>
         )}
-        {busy && <p role="status">Saving changes…</p>}
-        {!screen && !failure && <p role="status">Loading delivery workspace…</p>}
+        {busy && <p className="df-saving" role="status">Saving changes…</p>}
+        {!screen && !failure && <div className="df-panel df-loading" role="status"><span />Loading delivery workspace…</div>}
         {screen?.kind === 'index' && <Projects data={screen.data} {...actions} />}
         {screen?.kind === 'project' && <ProjectView project={screen.data} {...actions} />}
         {screen?.kind === 'delivery' && <Review data={screen.data} {...actions} />}
@@ -196,8 +155,9 @@ function Projects({ data, api, run, busy }: Actions & { data: Index }) {
   const [creating, setCreating] = useState(false);
   return (
     <>
-      <div className="df-heading">
+      <div className="df-heading df-intro">
         <div>
+          <span className="df-kicker"><FolderKanban aria-hidden="true" /> Workspace</span>
           <h1>Projects</h1>
           <p>
             {isClient
@@ -248,8 +208,9 @@ function Projects({ data, api, run, busy }: Actions & { data: Index }) {
         </form>
       )}
       {data.invitations.map((i) => (
-        <section key={i.id} className="df-panel df-row">
+        <section key={i.id} className="df-panel df-row df-invite">
           <div>
+            <span className="df-kicker">Project invitation</span>
             <h2>{i.project.title}</h2>
             <p>{i.invitedBy} invited you to collaborate.</p>
           </div>
@@ -268,23 +229,23 @@ function Projects({ data, api, run, busy }: Actions & { data: Index }) {
           </button>
         </section>
       ))}
-      <section className="df-panel df-list">
+      <section className="df-panel df-list df-project-list" aria-labelledby="project-list">
+        <div className="df-list-header"><h2 id="project-list">All projects</h2><span className="df-count">{data.projects.length}</span></div>
         {data.projects.map((p) => (
-          <Link className="df-row" key={p.id} to={projectPath(p.id)}>
-            <Folder />
+          <Link className="df-row df-project-row" key={p.id} to={projectPath(p.id)}>
+            <span className="df-icon-box"><Folder aria-hidden="true" /></span>
             <strong>{p.title}</strong>
-            <small>
-              {p._count.members} members · {p._count.milestones} milestones
-            </small>
-            <ChevronRight />
+            <span className="df-project-meta"><UsersRound aria-hidden="true" /> {p._count.members} {p._count.members === 1 ? "member" : "members"}</span>
+            <span className="df-project-meta">{p._count.milestones} {p._count.milestones === 1 ? "milestone" : "milestones"}</span>
+            <ChevronRight aria-hidden="true" />
           </Link>
         ))}
         {!data.projects.length && (
-          <p className="df-empty">
-            {isClient
-              ? 'Create your first project to invite a developer.'
-              : 'No projects yet. Invitations sent to your account appear here.'}
-          </p>
+          <div className="df-empty">
+            <span className="df-icon-box"><Folder aria-hidden="true" /></span>
+            <strong>No projects yet</strong>
+            <p>{isClient ? "Create a project to invite a developer." : "Invitations sent to your account appear here."}</p>
+          </div>
         )}
       </section>
     </>
@@ -298,12 +259,11 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
   const path = projectPath(p.id);
   return (
     <>
-      <div className="df-heading">
+      <div className="df-heading df-intro">
         <div>
+          <span className="df-kicker"><FolderKanban aria-hidden="true" /> Project</span>
           <h1>{p.title}</h1>
-          <p>
-            {p.members.map((m) => m.user.name).join(' · ')} &nbsp; / &nbsp; {p.currency}
-          </p>
+          <p>{p.members.map((m) => m.user.name).join(" · ")} &nbsp;·&nbsp; {p.currency}</p>
         </div>
         {owner && (
           <div className="df-actions">
@@ -362,8 +322,9 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
           </label>
           <label>
             Acceptance criteria
-            <textarea required rows={4} name="requirements" placeholder="One requirement per line" />
+            <textarea required rows={4} name="requirements" aria-describedby="criteria-hint" />
           </label>
+          <small id="criteria-hint">Enter one acceptance criterion per line.</small>
           <div className="df-fields">
             <label>
               Amount ({p.currency})
@@ -384,11 +345,11 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
           </div>
         </form>
       )}
-      <section className="df-panel df-list">
-        <h2>Milestones</h2>
-        {p.milestones.map((m, index) => (
+      <section className="df-panel df-list df-milestones" aria-labelledby="milestone-list">
+        <div className="df-list-header"><h2 id="milestone-list">Milestones</h2><span className="df-count">{p.milestones.length}</span></div>
+        {p.milestones.map((m) => (
           <Link key={m.id} className="df-row" to={path + '/' + m.id}>
-            <span className="df-number">{String(index + 1).padStart(2, '0')}</span>
+            <span className="df-icon-box"><CircleAlert aria-hidden="true" /></span>
             <strong>
               {m.title}
               <small>{m.revisions[0] ? 'Revision ' + m.revisions[0].number : 'Awaiting submission'}</small>

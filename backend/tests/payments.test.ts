@@ -322,6 +322,7 @@ describe('Phase 5: Payments & Invoicing REST Integration Suite', () => {
         status: PaymentStatus.PAID,
         payoutStatus: PaymentPayoutStatus.PLATFORM_HELD,
         snapshotCurrency: 'USD',
+        snapshotAmount: new Prisma.Decimal('1000.00'),
         captures: [
           {
             id: captureId,

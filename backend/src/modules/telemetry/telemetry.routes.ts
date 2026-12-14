@@ -93,27 +93,11 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
           : undefined;
 
     const [
-      paidPayments,
-      pendingPayments,
       activeMilestones,
       passedVerifications,
       totalVerifications,
       totalProjects,
     ] = await Promise.all([
-      prisma.payment.aggregate({
-        where: {
-          status: PaymentStatus.PAID,
-          ...(projectScope ? { milestone: { project: projectScope } } : {}),
-        },
-        _sum: { settledAmount: true },
-      }),
-      prisma.payment.aggregate({
-        where: {
-          status: { in: [PaymentStatus.PENDING, PaymentStatus.SENT, PaymentStatus.CREATING] },
-          ...(projectScope ? { milestone: { project: projectScope } } : {}),
-        },
-        _sum: { snapshotAmount: true },
-      }),
       prisma.milestone.count({
         where: {
           status: {
@@ -140,8 +124,6 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
       }),
     ]);
 
-    const totalRevenuePaid = Number(paidPayments._sum.settledAmount || 0);
-    const pendingInvoicesAmount = Number(pendingPayments._sum.snapshotAmount || 0);
     const aiVerificationPassRate =
       totalVerifications > 0
         ? Math.round((passedVerifications / totalVerifications) * 100)
@@ -153,6 +135,26 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
       typeof (prisma as unknown as { milestone?: { findMany?: unknown } }).milestone?.findMany === 'function';
 
     if (!hasRichPrisma) {
+      const [paidPayments, pendingPayments] = await Promise.all([
+        prisma.payment.aggregate({
+          where: {
+            snapshotCurrency: 'USD',
+            status: PaymentStatus.PAID,
+            ...(projectScope ? { milestone: { project: projectScope } } : {}),
+          },
+          _sum: { settledAmount: true },
+        }),
+        prisma.payment.aggregate({
+          where: {
+            snapshotCurrency: 'USD',
+            status: { in: [PaymentStatus.PENDING, PaymentStatus.SENT, PaymentStatus.CREATING] },
+            ...(projectScope ? { milestone: { project: projectScope } } : {}),
+          },
+          _sum: { snapshotAmount: true },
+        }),
+      ]);
+      const totalRevenuePaid = Number(paidPayments._sum.settledAmount || 0);
+      const pendingInvoicesAmount = Number(pendingPayments._sum.snapshotAmount || 0);
       return res.status(200).json({
         totalRevenuePaid,
         pendingInvoicesAmount,
@@ -359,8 +361,8 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
     }));
 
     return res.status(200).json({
-      totalRevenuePaid,
-      pendingInvoicesAmount,
+      totalRevenuePaid: financials.receivedPaymentAmount,
+      pendingInvoicesAmount: financials.pendingPaymentAmount,
       activeMilestonesCount: activeMilestones,
       aiVerificationPassRate,
       totalVerifications,

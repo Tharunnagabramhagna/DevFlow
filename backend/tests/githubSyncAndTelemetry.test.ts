@@ -705,12 +705,14 @@ describe('Phase 7: GitHub Onboarding, Repo Sync, Webhooks & Real Telemetry Suite
               snapshotAmount: new Prisma.Decimal('2500.00'),
               snapshotCurrency: 'USD',
               settledAmount: new Prisma.Decimal('2500.00'),
+              refundedAmount: new Prisma.Decimal(0),
               netReceivedAmount: new Prisma.Decimal('2500.00'),
               paidAt: new Date('2026-11-10T11:00:00.000Z'),
               createdAt: new Date('2026-11-10T09:00:00.000Z'),
               payoutRecords: [
                 {
                   id: 'po-1',
+                  currency: 'USD',
                   amount: new Prisma.Decimal('2500.00'),
                   status: PayoutRecordStatus.DISBURSED,
                   initiatedAt: new Date('2026-11-10T11:30:00.000Z'),
@@ -731,10 +733,11 @@ describe('Phase 7: GitHub Onboarding, Repo Sync, Webhooks & Real Telemetry Suite
             {
               id: 'pay-2',
               status: PaymentStatus.SENT,
-              payoutStatus: PaymentPayoutStatus.NOT_STARTED,
+              payoutStatus: PaymentPayoutStatus.AWAITING_PAYMENT,
               snapshotAmount: new Prisma.Decimal('1200.50'),
               snapshotCurrency: 'USD',
               settledAmount: new Prisma.Decimal('0.00'),
+              refundedAmount: new Prisma.Decimal(0),
               netReceivedAmount: new Prisma.Decimal('0.00'),
               paidAt: null,
               createdAt: new Date('2026-11-11T10:05:00.000Z'),

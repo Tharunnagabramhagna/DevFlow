@@ -51,10 +51,10 @@ export class PaymentsService {
     // 4. Net Refund Deducted = gross refunds minus fee reversals
     const netRefundDeducted = Prisma.Decimal.max(new Prisma.Decimal(0), refundedAmount.minus(totalFeeReversals));
 
-    // 5. Net Received Amount = settled - fees - netRefundDeducted
+    // feeAmount already includes reversals. Subtract gross refunds exactly once.
     const netReceivedAmount = Prisma.Decimal.max(
       new Prisma.Decimal(0),
-      settledAmount.minus(feeAmount).minus(netRefundDeducted)
+      settledAmount.minus(feeAmount).minus(refundedAmount)
     );
 
     // 6. Transition payment status if applicable
@@ -66,8 +66,12 @@ export class PaymentsService {
         newStatus = PaymentStatus.REFUNDED;
       } else if (refundedAmount.greaterThan(0)) {
         newStatus = PaymentStatus.PARTIALLY_REFUNDED;
-      } else if (payment.status !== PaymentStatus.PAID) {
-        newStatus = PaymentStatus.PAID;
+      } else {
+        newStatus = settledAmount.lessThan(payment.snapshotAmount)
+          ? PaymentStatus.PARTIALLY_PAID
+          : PaymentStatus.PAID;
+      }
+      if (payment.payoutStatus === PaymentPayoutStatus.AWAITING_PAYMENT) {
         newPayoutStatus = PaymentPayoutStatus.PLATFORM_HELD;
       }
     }
@@ -81,6 +85,7 @@ export class PaymentsService {
         netRefundDeducted,
         netReceivedAmount,
         status: newStatus,
+        ...(newStatus === PaymentStatus.PAID && !payment.paidAt ? { paidAt: new Date() } : {}),
         payoutStatus: newPayoutStatus,
         lastReconciledAt: new Date(),
       },

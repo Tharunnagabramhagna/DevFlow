@@ -18,7 +18,20 @@ import { notificationService } from '../../services/notification.service';
 import { BadRequestError, UnauthorizedError } from '../../utils/errors';
 import logger from '../../utils/logger';
 
+// A late invoice notification must not overwrite a capture, refund or closed invoice.
+const openInvoice = new Set<PaymentStatus>([
+  PaymentStatus.PENDING, PaymentStatus.CREATING, PaymentStatus.DRAFT, PaymentStatus.SCHEDULED,
+  PaymentStatus.SENDING, PaymentStatus.SENT, PaymentStatus.PAYMENT_PENDING,
+]);
+
 export class WebhooksService {
+  private async acknowledge(tx: Prisma.TransactionClient, id: string, paymentId?: string) {
+    await tx.webhookEvent.update({
+      where: { id },
+      data: { paymentId, status: 'PROCESSED', processedAt: new Date() },
+    });
+  }
+
   /**
    * Processes incoming PayPal webhook events with cryptographic signature verification,
    * idempotency tracking, and state synchronization.
@@ -106,7 +119,7 @@ export class WebhooksService {
 
         case 'PAYMENT.CAPTURE.DENIED':
         case 'PAYMENT.CAPTURE.REVERSED': {
-          await this.handleCaptureDenied(webhookRecord.id, payload.resource);
+          await this.handleCaptureDenied(webhookRecord.id, payload.resource, eventType === 'PAYMENT.CAPTURE.REVERSED');
           break;
         }
 
@@ -141,7 +154,7 @@ export class WebhooksService {
 
   private async handleInvoicePaid(webhookEventId: string, invoice: any) {
     const paypalInvoiceId = invoice?.id;
-    if (!paypalInvoiceId) return;
+    if (!paypalInvoiceId) throw new BadRequestError('Missing invoice ID');
 
     const payment = await prisma.payment.findFirst({
       where: { paypalInvoiceId },
@@ -161,6 +174,9 @@ export class WebhooksService {
       return;
     }
 
+    if (!openInvoice.has(payment.status)) {
+      return this.acknowledge(prisma, webhookEventId, payment.id);
+    }
     await prisma.$transaction(async (tx) => {
       const updatedPayment = await tx.payment.update({
         where: { id: payment.id },
@@ -221,7 +237,7 @@ export class WebhooksService {
 
   private async handleCaptureCompleted(webhookEventId: string, capture: any) {
     const paypalCaptureId = capture?.id;
-    if (!paypalCaptureId) return;
+    if (!paypalCaptureId) throw new BadRequestError('Missing capture ID');
 
     const invoiceId = capture?.invoice_id || capture?.supplementary_data?.related_ids?.invoice_id;
     const customId = capture?.custom_id;
@@ -264,6 +280,15 @@ export class WebhooksService {
         where: { paypalCaptureId },
       });
 
+      if (existingCap && existingCap.paymentId !== payment.id) throw new BadRequestError('Capture owner mismatch');
+      if (capture.amount?.currency_code !== payment.snapshotCurrency ||
+          (capture.seller_receivable_breakdown?.paypal_fee?.currency_code &&
+           capture.seller_receivable_breakdown.paypal_fee.currency_code !== payment.snapshotCurrency)) {
+        throw new BadRequestError('Capture currency mismatch');
+      }
+      if (existingCap?.status === CaptureStatus.COMPLETED) {
+        return this.acknowledge(tx, webhookEventId, payment.id);
+      }
       const gross = new Prisma.Decimal(capture.amount?.value || '0');
       const fee = capture.seller_receivable_breakdown?.paypal_fee?.value
         ? new Prisma.Decimal(capture.seller_receivable_breakdown.paypal_fee.value)
@@ -275,41 +300,25 @@ export class WebhooksService {
         : null;
       const feeStatus = fee ? CaptureFeeStatus.VERIFIED : CaptureFeeStatus.PENDING_CONFIRMATION;
 
-      if (!existingCap) {
-        await tx.paymentCapture.create({
-          data: {
-            paymentId: payment.id,
-            paypalCaptureId,
-            status: CaptureStatus.COMPLETED,
-            grossAmount: gross,
-            feeAmount: fee,
-            netAmount: net,
-            currency: capture.amount?.currency_code || payment.snapshotCurrency,
-            feeStatus,
-            capturedAt: capture.create_time ? new Date(capture.create_time) : new Date(),
-            rawResponse: capture,
-          },
-        });
+      const data = {
+        paymentId: payment.id, paypalCaptureId, status: CaptureStatus.COMPLETED,
+        grossAmount: gross, feeAmount: fee, netAmount: net, currency: payment.snapshotCurrency,
+        feeStatus, capturedAt: capture.create_time ? new Date(capture.create_time) : new Date(),
+        rawResponse: capture,
+      };
+      if (existingCap) {
+        await tx.paymentCapture.update({ where: { id: existingCap.id }, data });
+      } else {
+        await tx.paymentCapture.create({ data });
       }
 
-      await tx.payment.update({
-        where: { id: payment.id },
-        data: {
-          status: PaymentStatus.PAID,
-          payoutStatus: PaymentPayoutStatus.PLATFORM_HELD,
-          paidAt: payment.paidAt || new Date(),
-        },
-      });
-
-      await tx.milestone.update({
-        where: { id: payment.milestoneId },
-        data: {
-          status: MilestoneStatus.PAID,
-          paidAt: payment.milestone.paidAt || new Date(),
-        },
-      });
-
-      await paymentsService.syncPaymentAggregates(tx, payment.id);
+      const updated = await paymentsService.syncPaymentAggregates(tx, payment.id);
+      if (updated.status === PaymentStatus.PAID) {
+        await tx.milestone.update({
+          where: { id: payment.milestoneId },
+          data: { status: MilestoneStatus.PAID, paidAt: payment.milestone.paidAt || new Date() },
+        });
+      }
 
       await tx.webhookEvent.update({
         where: { id: webhookEventId },
@@ -367,12 +376,13 @@ export class WebhooksService {
     });
 
     if (!capture) {
-      logger.warn('Capture not found for refunded capture event', { paypalCaptureId, paypalRefundId });
-      await prisma.webhookEvent.update({
-        where: { id: webhookEventId },
-        data: { status: 'PROCESSED', processedAt: new Date() },
-      });
-      return;
+      // Keep the event retryable when the capture notification arrives later.
+      throw new BadRequestError('Capture unavailable for refund. Retry after capture confirmation.');
+    }
+    if (!paypalRefundId || refund.amount?.currency_code !== capture.currency ||
+        (refund.seller_payable_breakdown?.paypal_fee?.currency_code &&
+         refund.seller_payable_breakdown.paypal_fee.currency_code !== capture.currency)) {
+      throw new BadRequestError('Missing refund reference or currency mismatch');
     }
 
     await prisma.$transaction(async (tx) => {
@@ -388,6 +398,13 @@ export class WebhooksService {
         ? await tx.paymentRefund.findUnique({ where: { paypalRefundId } })
         : null;
 
+      if (existingRefund && (existingRefund.captureId !== capture.id || !existingRefund.grossAmount.equals(gross))) {
+        throw new BadRequestError('Refund does not match the original capture');
+      }
+      const completed = existingRefund?.status === RefundStatus.COMPLETED;
+      if (completed && (!feeReversal || existingRefund.feeReversalStatus === RefundFeeReversalStatus.VERIFIED)) {
+        return this.acknowledge(tx, webhookEventId, capture.paymentId);
+      }
       if (existingRefund) {
         await tx.paymentRefund.update({
           where: { id: existingRefund.id },
@@ -418,6 +435,7 @@ export class WebhooksService {
       }
 
       await paymentsService.syncPaymentAggregates(tx, capture.paymentId);
+      if (completed) return this.acknowledge(tx, webhookEventId, capture.paymentId);
 
       await tx.webhookEvent.update({
         where: { id: webhookEventId },
@@ -446,7 +464,7 @@ export class WebhooksService {
     });
   }
 
-  private async handleCaptureDenied(webhookEventId: string, capture: any) {
+  private async handleCaptureDenied(webhookEventId: string, capture: any, reversed: boolean) {
     const paypalCaptureId = capture?.id;
     if (!paypalCaptureId) return;
 
@@ -455,70 +473,73 @@ export class WebhooksService {
       include: { payment: true },
     });
 
-    if (existingCapture) {
-      await prisma.$transaction(async (tx) => {
-        await tx.paymentCapture.update({
-          where: { id: existingCapture.id },
-          data: { status: CaptureStatus.FAILED },
-        });
-
-        await tx.payment.update({
-          where: { id: existingCapture.paymentId },
-          data: { status: PaymentStatus.MANUAL_RECONCILIATION_REQUIRED },
-        });
-
-        await paymentsService.syncPaymentAggregates(tx, existingCapture.paymentId);
-
-        await tx.webhookEvent.update({
-          where: { id: webhookEventId },
-          data: {
-            paymentId: existingCapture.paymentId,
-            status: 'PROCESSED',
-            processedAt: new Date(),
-          },
-        });
-      });
+    if (!existingCapture) throw new BadRequestError('Capture unavailable for denial');
+    if (!reversed && existingCapture.status === CaptureStatus.COMPLETED) {
+      return this.acknowledge(prisma, webhookEventId, existingCapture.paymentId);
     }
+    await prisma.$transaction(async (tx) => {
+      await tx.paymentCapture.update({
+        where: { id: existingCapture.id },
+        data: { status: CaptureStatus.FAILED },
+      });
+
+      await tx.payment.update({
+        where: { id: existingCapture.paymentId },
+        data: { status: PaymentStatus.MANUAL_RECONCILIATION_REQUIRED },
+      });
+
+      await paymentsService.syncPaymentAggregates(tx, existingCapture.paymentId);
+
+      await tx.webhookEvent.update({
+        where: { id: webhookEventId },
+        data: {
+          paymentId: existingCapture.paymentId,
+          status: 'PROCESSED',
+          processedAt: new Date(),
+        },
+      });
+    });
   }
 
   private async handleInvoiceCancelled(webhookEventId: string, invoice: any) {
     const paypalInvoiceId = invoice?.id;
-    if (!paypalInvoiceId) return;
+    if (!paypalInvoiceId) throw new BadRequestError('Missing invoice ID');
 
     const payment = await prisma.payment.findFirst({
       where: { paypalInvoiceId },
       include: { milestone: true },
     });
 
-    if (payment && payment.status !== PaymentStatus.PAID) {
-      await prisma.$transaction(async (tx) => {
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: { status: PaymentStatus.CANCELLED },
-        });
-
-        await tx.webhookEvent.update({
-          where: { id: webhookEventId },
-          data: {
-            paymentId: payment.id,
-            status: 'PROCESSED',
-            processedAt: new Date(),
-          },
-        });
-
-        await activityService.logActivity(
-          {
-            projectId: payment.milestone.projectId,
-            userId: payment.createdById,
-            action: ActivityAction.PAYOUT_CANCELLED,
-            entityType: 'PAYMENT',
-            entityId: payment.id,
-            details: { paypalInvoiceId },
-          },
-          tx
-        );
-      });
+    if (!payment || !openInvoice.has(payment.status)) {
+      return this.acknowledge(prisma, webhookEventId, payment?.id);
     }
+    await prisma.$transaction(async (tx) => {
+      await tx.payment.update({
+        where: { id: payment.id },
+        data: { status: PaymentStatus.CANCELLED },
+      });
+
+      await tx.webhookEvent.update({
+        where: { id: webhookEventId },
+        data: {
+          paymentId: payment.id,
+          status: 'PROCESSED',
+          processedAt: new Date(),
+        },
+      });
+
+      await activityService.logActivity(
+        {
+          projectId: payment.milestone.projectId,
+          userId: payment.createdById,
+          action: ActivityAction.PAYOUT_CANCELLED,
+          entityType: 'PAYMENT',
+          entityId: payment.id,
+          details: { paypalInvoiceId },
+        },
+        tx
+      );
+    });
   }
 }
 

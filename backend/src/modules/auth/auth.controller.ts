@@ -100,7 +100,7 @@ export class AuthController {
 
       res.status(200).json({
         success: true,
-        message: 'If an account matches that email address, a password reset link has been dispatched.',
+        message: 'Request processed. Email delivery is unavailable in this release.',
         ...(env.NODE_ENV !== 'production' && result.resetToken ? { devResetToken: result.resetToken } : {}),
       });
     } catch (err) {

@@ -77,11 +77,42 @@ async function measure(page, name) {
     })),
   );
 }
+async function checkPublicPages(browser) {
+  const page = await browser.newPage({ viewport: { width: 320, height: 844 }, reducedMotion: 'reduce' });
+  await page.route('**/*', (r) => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort());
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  for (const route of ['/', '/get-started', '/signup/developer', '/login/client']) {
+    await page.goto(origin + '/#' + route);
+    await page.waitForLoadState('networkidle');
+    await page.locator('h1').first().waitFor();
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), route + ' ' + width);
+    }
+    if (route === '/') {
+      await button('Open menu').press('Enter');
+      await button('Close menu').waitFor();
+      await page.keyboard.press('Escape');
+      assert(await button('Open menu').evaluate(el => el === document.activeElement));
+      await button('Revision 1').press('Enter');
+      await page.getByText('Locked', { exact: true }).waitFor();
+      await button('Revision 2').press('Enter');
+      await page.getByText('Not sent', { exact: true }).first().waitFor();
+    }
+  }
+  await button('Forgot password?').click();
+  await page.getByRole('alert').filter({ hasText: /Password reset emails are unavailable/ }).waitFor();
+  await button('Continue as Guest (Client)').click();
+  await page.getByText('Demo / Client', { exact: true }).waitFor();
+  await page.close();
+}
+
 async function main() {
   const server = site.listen(5179, '127.0.0.1');
   let browser;
   try {
     browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+    await checkPublicPages(browser);
     const client = await signup(browser, 'client', 'Maya Chen');
     await journey(client, browser);
     assert.deepEqual(outbound, []);

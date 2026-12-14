@@ -204,6 +204,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({ initialRole }) => {
     <AuthPageShell width={selectedRole ? 'narrow' : 'wide'}>
       {!selectedRole ? (
         <RoleWelcomeSelector
+          showBottomPrompt
           title="Join DevFlow"
           subtitle="Select how you plan to use DevFlow to create your account."
           error={error}

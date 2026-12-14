@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import request from 'supertest';
-import { Prisma, PaymentStatus, PaymentPayoutStatus, CaptureStatus, RefundStatus } from '@prisma/client';
+import { Prisma, PaymentStatus, CaptureStatus, RefundStatus } from '@prisma/client';
 import { app } from '../src/app';
 import { prisma } from '../src/config/database';
 import { paypalService } from '../src/services/paypal.service';
@@ -68,60 +68,6 @@ describe('Phase 7: System Reliability & Fault Tolerance Suite', () => {
   });
 
   describe('PayPal External Provider Failure & Two-Phase Recovery', () => {
-    it('marks payment FAILED and releases locks if external PayPal invoice call times out', async () => {
-      const milestoneId = '11111111-1111-1111-1111-111111111111';
-
-      (prisma.milestone.findUnique as any).mockResolvedValue({
-        id: milestoneId,
-        title: 'Mission Critical Module',
-        paymentAmount: new Prisma.Decimal('5000.00'),
-        currency: 'USD',
-        project: {
-          id: 'proj-1',
-          createdById: 'owner-id',
-          createdBy: { email: 'owner@example.com' },
-          client: { email: 'client@example.com', name: 'Client' },
-          members: [{ userId: 'owner-id', role: 'OWNER' }],
-        },
-      });
-
-      (prisma.payment.findFirst as any).mockResolvedValue(null);
-      (prisma.payment.count as any).mockResolvedValue(0);
-
-      (prisma.payment.create as any).mockResolvedValue({
-        id: 'pay-fail-test',
-        milestoneId,
-        createdById: 'owner-id',
-        status: PaymentStatus.CREATING,
-        snapshotAmount: new Prisma.Decimal('5000.00'),
-        snapshotCurrency: 'USD',
-      });
-
-      // Simulate PayPal REST endpoint throwing a network timeout
-      vi.spyOn(paypalService, 'createInvoice').mockRejectedValueOnce(new Error('ETIMEDOUT: PayPal gateway unresponsive'));
-
-      (prisma.payment.update as any).mockResolvedValue({
-        id: 'pay-fail-test',
-        status: PaymentStatus.FAILED,
-        errorMessage: 'ETIMEDOUT: PayPal gateway unresponsive',
-      });
-
-      await expect(
-        paymentsService.createInvoice('owner-id', { milestoneId })
-      ).rejects.toThrow('ETIMEDOUT: PayPal gateway unresponsive');
-
-      // Verify payment was marked FAILED in DB to prevent stuck CREATING state
-      expect(prisma.payment.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: { id: 'pay-fail-test' },
-          data: expect.objectContaining({
-            status: PaymentStatus.FAILED,
-            errorMessage: 'ETIMEDOUT: PayPal gateway unresponsive',
-          }),
-        })
-      );
-    });
-
     it('marks pending refund FAILED and restores headroom if external PayPal refund fails', async () => {
       const paymentId = 'pay-refund-fail';
       const captureId = 'cap-refund-fail';

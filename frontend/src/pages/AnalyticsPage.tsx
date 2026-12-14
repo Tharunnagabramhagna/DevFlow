@@ -1,8 +1,9 @@
+import { useReportingCurrency } from '@/components/common/ReportingCurrency';
 import React, { useState, useEffect } from 'react';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { devFlowApi } from '@/services/api';
-import { DeveloperTelemetry, FinancialSummary, Project, Milestone } from '@/types';
+import { DeveloperTelemetry, Project, Milestone } from '@/types';
 import {
   Zap,
   TrendingUp,
@@ -45,7 +46,8 @@ export const AnalyticsPage: React.FC = () => {
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [telemetry, setTelemetry] = useState<DeveloperTelemetry | null>(null);
-  const [financials, setFinancials] = useState<FinancialSummary | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [projects, setProjects] = useState<Project[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
 
@@ -53,6 +55,7 @@ export const AnalyticsPage: React.FC = () => {
     let active = true;
     const loadAnalytics = async () => {
       setLoading(true);
+      setLoadError(false);
       if (isGuest) {
         if (active) {
           setLoading(false);
@@ -60,19 +63,18 @@ export const AnalyticsPage: React.FC = () => {
         return;
       }
       try {
-        const [telRes, finRes, projRes, msRes] = await Promise.all([
+        const [telRes, projRes, msRes] = await Promise.all([
           devFlowApi.getTelemetry('all'),
-          devFlowApi.getFinancialSummary('all'),
           devFlowApi.getProjects(),
           devFlowApi.getMilestones(),
         ]);
         if (!active) return;
         setTelemetry(telRes.data);
-        setFinancials(finRes.data);
+        setLoadError(Boolean(telRes.error || projRes.error || msRes.error));
         setProjects(projRes.data);
         setMilestones(msRes.data);
-      } catch (err) {
-        console.error('Failed to load analytics:', err);
+      } catch {
+        if (active) setLoadError(true);
       } finally {
         if (active) setLoading(false);
       }
@@ -81,26 +83,28 @@ export const AnalyticsPage: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [isGuest]);
+  }, [isGuest, attempt]);
 
   const handleExport = () => {
-    setExportNotice(
-      isClient
-        ? 'Financial statement compiled. Opening print dialog...'
-        : 'Developer velocity report compiled. Opening print dialog...'
-    );
+    setExportNotice('Opening print dialog…');
     setTimeout(() => {
       window.print();
       setExportNotice(null);
     }, 600);
   };
 
+  const { financials, currency, selector } = useReportingCurrency(
+    telemetry?.financials, projects.map(project => project.currency)
+  );
+  const money = (amount: number, code = currency) =>
+    code + ' ' + amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
   // Real time series when authenticated, static fixture strictly in Demo Mode
   const activeSeries: MonthlyDataPoint[] = isGuest
     ? DEMO_MONTHLY_SERIES
-    : (financials?.timeSeries || telemetry?.financials?.timeSeries || []).map((pt) => ({
+    : (financials?.timeSeries || []).map((pt) => ({
         month: pt.label,
-        spend: Number(pt.received || 0),
+        spend: Number(pt.clientSpend ?? pt.received ?? 0),
         velocity:
           pt.pending + pt.received > 0
             ? Math.min(100, Math.round((pt.received / Math.max(pt.pending + pt.received, 1)) * 100))
@@ -144,9 +148,10 @@ export const AnalyticsPage: React.FC = () => {
       ? `${pathD} L ${points[points.length - 1].x} ${chartHeight - paddingY} L ${points[0].x} ${chartHeight - paddingY} Z`
       : '';
 
-  const totalAllocatedBudget = projects.reduce((sum, p) => sum + Number(p.totalBudget || 0), 0);
-  const settledSpend = Number(financials?.receivedPaymentAmount ?? telemetry?.financials?.receivedPaymentAmount ?? 0);
-  const pendingSpend = Number(financials?.pendingPaymentAmount ?? telemetry?.financials?.pendingPaymentAmount ?? 0);
+  const relevantProjects = projects.filter(p => p.currency === currency);
+  const totalAllocatedBudget = relevantProjects.reduce((sum, p) => sum + Number(p.totalBudget || 0), 0);
+  const settledSpend = Number(financials?.clientSpendAmount ?? financials?.receivedPaymentAmount ?? 0);
+  const pendingSpend = Number(financials?.pendingPaymentAmount ?? 0);
   const remainingBuffer = Math.max(0, totalAllocatedBudget - settledSpend);
 
   const totalMilestonesCount = milestones.length;
@@ -159,7 +164,6 @@ export const AnalyticsPage: React.FC = () => {
   const earnedPayouts = Number(
     financials?.completedPayoutAmount ??
       financials?.receivedPaymentAmount ??
-      telemetry?.totalRevenuePaid ??
       0
   );
 
@@ -270,6 +274,14 @@ export const AnalyticsPage: React.FC = () => {
 
       {/* DASHBOARD WORKSPACE BODY */}
       <main className="flex-1 overflow-y-auto px-4 sm:px-6 lg:px-7 py-5 space-y-6 max-w-[1600px] w-full mx-auto">
+        {loading ? <p role="status">Loading reports…</p> : loadError ? (
+          <div role="alert" className="flex gap-4 items-center">
+            Reports could not be loaded.
+            <button className="underline" onClick={() => setAttempt(value => value + 1)}>Retry</button>
+          </div>
+        ) : (
+          <>
+        {selector}
         {/* KPI CARDS */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {isClient ? (
@@ -280,11 +292,11 @@ export const AnalyticsPage: React.FC = () => {
                   <DollarSign className="w-4 h-4 text-blue-500" />
                 </div>
                 <div className="text-2xl font-extrabold text-slate-900 dark:text-white font-mono mt-2">
-                  ${(isGuest ? 38500 : totalAllocatedBudget).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {money(isGuest ? 38500 : totalAllocatedBudget)}
                 </div>
                 <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 flex items-center gap-1">
                   <TrendingUp className="w-3.5 h-3.5" />
-                  <span>{isGuest ? 'Across 4 demo projects' : `Across ${projects.length} project(s)`}</span>
+                  <span>{isGuest ? 'Across 4 demo projects' : `Across ${relevantProjects.length} project(s)`}</span>
                 </div>
               </div>
 
@@ -294,7 +306,7 @@ export const AnalyticsPage: React.FC = () => {
                   <CheckCircle2 className="w-4 h-4 text-emerald-500" />
                 </div>
                 <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono mt-2">
-                  ${(isGuest ? 23500 : settledSpend).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {money(isGuest ? 23500 : settledSpend)}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                   {isGuest ? 'Confirmed via PayPal demo webhooks' : 'Settled invoices & payments'}
@@ -307,7 +319,7 @@ export const AnalyticsPage: React.FC = () => {
                   <Clock className="w-4 h-4 text-amber-500" />
                 </div>
                 <div className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 font-mono mt-2">
-                  ${(isGuest ? 4500 : pendingSpend).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {money(isGuest ? 4500 : pendingSpend)}
                 </div>
                 <div className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
                   {isGuest ? '2 deliverables pending review' : 'Awaiting invoice settlement'}
@@ -320,7 +332,7 @@ export const AnalyticsPage: React.FC = () => {
                   <ShieldCheck className="w-4 h-4 text-indigo-500" />
                 </div>
                 <div className="text-2xl font-extrabold text-blue-600 dark:text-blue-400 font-mono mt-2">
-                  ${(isGuest ? 10500 : remainingBuffer).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {money(isGuest ? 10500 : remainingBuffer)}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                   Remaining allocated project budget
@@ -375,7 +387,7 @@ export const AnalyticsPage: React.FC = () => {
                   <DollarSign className="w-4 h-4 text-teal-500" />
                 </div>
                 <div className="text-2xl font-extrabold text-teal-600 dark:text-teal-400 font-mono mt-2">
-                  ${(isGuest ? 28000 : earnedPayouts).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  {money(isGuest ? 28000 : earnedPayouts)}
                 </div>
                 <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
                   Settled developer milestone earnings
@@ -467,7 +479,7 @@ export const AnalyticsPage: React.FC = () => {
 
                 {hoveredPoint && (
                   <div className="mt-2 text-center text-xs font-mono font-bold text-blue-600 dark:text-blue-400">
-                    {hoveredPoint.month}: {isClient ? `$${hoveredPoint.spend.toLocaleString()} spent` : `${hoveredPoint.velocity}% ratio`}
+                    {hoveredPoint.month}: {isClient ? `${money(hoveredPoint.spend)} spent` : `${hoveredPoint.velocity}% ratio`}
                   </div>
                 )}
               </>
@@ -534,7 +546,7 @@ export const AnalyticsPage: React.FC = () => {
                       <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-[#152238]/40 transition-colors">
                         <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{p.name}</td>
                         <td className="py-3 px-3 text-slate-500 dark:text-slate-300">{p.clientName}</td>
-                        <td className="py-3 px-3 font-mono font-semibold">${Number(p.totalBudget || 0).toLocaleString()}</td>
+                        <td className="py-3 px-3 font-mono font-semibold">{money(Number(p.totalBudget || 0), p.currency)}</td>
                         <td className="py-3 px-3 font-mono text-emerald-600 dark:text-emerald-400 font-bold">
                           {p.completedMilestonesCount || 0} / {p.milestonesCount || 0}
                         </td>
@@ -560,7 +572,7 @@ export const AnalyticsPage: React.FC = () => {
                         <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{m.title}</td>
                         <td className="py-3 px-3 text-slate-500 dark:text-slate-300">{parent?.clientName || 'Workspace'}</td>
                         <td className="py-3 px-3 font-mono font-semibold text-emerald-600 dark:text-emerald-400 font-bold">
-                          ${Number(m.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {money(Number(m.amount || 0), m.currency)}
                         </td>
                         <td className="py-3 px-3 font-mono text-blue-600 dark:text-blue-400 font-bold">
                           {typeof (m.aiReport?.confidence ?? m.aiReport?.confidenceScore ?? m.aiReport?.overallScore) === 'number'
@@ -586,6 +598,8 @@ export const AnalyticsPage: React.FC = () => {
             </table>
           </div>
         </div>
+          </>
+        )}
       </main>
     </div>
   );

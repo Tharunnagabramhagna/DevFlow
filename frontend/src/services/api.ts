@@ -214,7 +214,7 @@ export const devFlowApi = {
   /**
    * Fetch all registered projects
    */
-  async getProjects(): Promise<{ data: Project[]; isMock: boolean }> {
+  async getProjects(): Promise<{ data: Project[]; isMock: boolean; error?: string }> {
     const { isGuest, token } = getSessionContext();
     if (isGuest) {
       return { data: demoProjects, isMock: true };
@@ -234,9 +234,9 @@ export const devFlowApi = {
         return { data: list.map(normalizeProject), isMock: false };
       }
     } catch {
-      // Do not replace authenticated user view with demo fixtures
+      // Distinguish missing results from an empty list.
     }
-    return { data: [], isMock: false };
+    return { data: [], isMock: false, error: 'Unable to load workspace records.' };
   },
 
   /**
@@ -304,7 +304,7 @@ export const devFlowApi = {
   /**
    * Fetch project milestones
    */
-  async getMilestones(projectId?: string): Promise<{ data: Milestone[]; isMock: boolean }> {
+  async getMilestones(projectId?: string): Promise<{ data: Milestone[]; isMock: boolean; error?: string }> {
     const { isGuest, token } = getSessionContext();
     if (isGuest) {
       const filtered = projectId
@@ -328,9 +328,9 @@ export const devFlowApi = {
         return { data: list.map(normalizeMilestone), isMock: false };
       }
     } catch {
-      // Do not replace authenticated user view with demo fixtures
+      // Distinguish missing results from an empty list.
     }
-    return { data: [], isMock: false };
+    return { data: [], isMock: false, error: 'Unable to load workspace records.' };
   },
 
   /**

@@ -203,6 +203,7 @@ export interface Milestone {
 export type TelemetryRange = '7d' | '30d' | '90d' | 'all';
 
 export interface FinancialTimeSeriesPoint {
+  clientSpend?: number;
   label: string;
   isoDate: string;
   received: number;
@@ -211,6 +212,8 @@ export interface FinancialTimeSeriesPoint {
 }
 
 export interface FinancialSummary {
+  byCurrency?: Record<string, FinancialSummary>;
+  clientSpendAmount?: number;
   range: TelemetryRange;
   currency: string;
   approvedMilestoneAmount: number;

@@ -315,6 +315,33 @@ async function journey(client, browser) {
     assert.equal(revision.requirements.length, 3);
     assert(revision.approval.createdAt >= revision.submittedAt);
   }
+  // Use a second project to verify currency isolation in both reporting surfaces.
+  const reports = await client.context().newPage();
+  reports.setDefaultTimeout(6500);
+  await reports.goto(dashboard);
+  await click(reports, 'New project');
+  await field(reports, 'Project name', 'Reporting fixture');
+  await reports.getByLabel('Currency').selectOption('USD');
+  await click(reports, 'Create project');
+  await click(reports, 'New milestone');
+  await field(reports, 'Milestone title', 'USD milestone');
+  await field(reports, 'Amount (USD)', '50');
+  await field(reports, 'Acceptance criteria', 'Keep USD earnings separate from EUR.');
+  await click(reports, 'Create milestone');
+  await visible(reports, 'Waiting for the developer');
+  const selector = reports.getByLabel('Reporting currency');
+  await reports.goto(origin + '/#/overview');
+  await selector.selectOption('USD');
+  await selector.selectOption('EUR');
+  await reports.route('**/api/telemetry?*', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  await reports.goto(origin + '/#/analytics');
+  await visible(reports, 'Reports could not be loaded');
+  await click(reports, 'Retry');
+  await selector.selectOption('USD');
+  await reports.locator('main').getByText('USD 0.00', { exact: true }).first().waitFor();
+  await selector.selectOption('EUR');
+  await reports.locator('main').getByText('EUR 0.00', { exact: true }).first().waitFor();
+  await reports.close();
   assert.equal(await prisma.payment.count(), paymentsBefore);
   assert.equal(paymentWrites, 0);
   await dev.route('**/api/milestones/' + id, (r) =>

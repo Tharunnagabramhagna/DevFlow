@@ -1,3 +1,4 @@
+import { useReportingCurrency } from '@/components/common/ReportingCurrency';
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSidebar } from '@/contexts/SidebarContext';
@@ -388,8 +389,7 @@ export const DashboardPage: React.FC = () => {
     });
   }, [isGuest, projects, milestones, telemetry?.projects, searchQuery]);
 
-  const financials = telemetry?.financials;
-  const currency = telemetry?.currency || financials?.currency || 'USD';
+  const { financials, currency, selector } = useReportingCurrency(telemetry?.financials);
 
   const activeProjectsCount = isGuest
     ? projects.length
@@ -403,7 +403,7 @@ export const DashboardPage: React.FC = () => {
 
   const clientPaidAmount = isGuest
     ? telemetry?.totalRevenuePaid ?? 0
-    : financials?.receivedPaymentAmount ?? telemetry?.totalRevenuePaid ?? 0;
+    : financials?.clientSpendAmount ?? financials?.receivedPaymentAmount ?? telemetry?.totalRevenuePaid ?? 0;
   const clientPendingAmount = isGuest
     ? telemetry?.pendingInvoicesAmount ?? 0
     : financials?.pendingPaymentAmount ?? telemetry?.pendingInvoicesAmount ?? 0;
@@ -480,7 +480,7 @@ export const DashboardPage: React.FC = () => {
     if (pts.length === 0) return null;
     const maxVal = Math.max(
       1,
-      ...pts.map((p) => Math.max(p.received, p.pending, p.disbursed))
+      ...pts.map((p) => Math.max(p.clientSpend ?? 0, p.received, p.pending, p.disbursed))
     );
     const width = 300;
     const height = 85;
@@ -497,7 +497,7 @@ export const DashboardPage: React.FC = () => {
 
     return {
       points: pts,
-      primaryLine: toCoords((p) => (isDeveloper ? p.disbursed || p.received : p.received)),
+      primaryLine: toCoords((p) => (isDeveloper ? p.disbursed || p.received : p.clientSpend ?? p.received)),
       secondaryLine: toCoords((p) => p.pending),
     };
   }, [financials?.timeSeries, isDeveloper]);
@@ -918,6 +918,7 @@ export const DashboardPage: React.FC = () => {
           </div>
         </section>
 
+        {selector}
         {/* Workspace metrics */}
         <section className="ws-metrics" aria-label="Workspace metrics">
           {/* Card 1 */}

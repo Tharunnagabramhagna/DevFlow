@@ -242,7 +242,9 @@ export function Review(props: Actions & { data: Delivery }) {
                   revision.developerName +
                   ' · ' +
                   date(revision.submittedAt)
-                : 'Draft · Revision ' + ((current?.number || 0) + 1)}
+                : ['APPROVED', 'PAID', 'EVIDENCE_SUBMITTED'].includes(d.status)
+                  ? 'Historical record · No revision snapshot'
+                  : 'Draft · Revision ' + ((current?.number || 0) + 1)}
             </span>
           </div>
         </div>

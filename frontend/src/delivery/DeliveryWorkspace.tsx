@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, matchPath, useLocation, useNavigate } from 'react-router-dom';
-import { ArrowRight, ChevronRight, CircleAlert, Folder, FolderKanban, Plus, RefreshCw, UsersRound } from 'lucide-react';
+import { ArrowRight, ChevronRight, CircleAlert, CheckCircle2, ClipboardList, Folder, FolderKanban, Plus, RefreshCw, UsersRound } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { MobileMenuTrigger } from '@/components/layout/Sidebar';
@@ -35,6 +35,7 @@ export function DeliveryWorkspace() {
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
   const live = useRef(true);
+  const actionOrigin = useRef<HTMLElement | null>(null);
   const lock = useRef(false);
   const refresh = () => {
     setError('');
@@ -69,6 +70,7 @@ export function DeliveryWorkspace() {
 
   const run: Actions['run'] = async (action, confirmation, destination) => {
     if (lock.current || stale) return;
+    actionOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     lock.current = true;
     setBusy(true);
     setError('');
@@ -136,7 +138,14 @@ export function DeliveryWorkspace() {
             {stale && <strong>Review out of date. </strong>}
             {failure || error}
             </div>
-            <button onClick={refresh}>{stale ? 'Reload latest' : 'Retry loading'}</button>
+            {failure || stale ? (
+              <button onClick={refresh}>{stale ? 'Reload latest' : 'Retry loading'}</button>
+            ) : (
+              <button onClick={() => {
+                setError('');
+                actionOrigin.current?.focus();
+              }}>Back to form</button>
+            )}
           </div>
         )}
         {busy && <p className="df-saving" role="status">Saving changes…</p>}
@@ -349,10 +358,14 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
         <div className="df-list-header"><h2 id="milestone-list">Milestones</h2><span className="df-count">{p.milestones.length}</span></div>
         {p.milestones.map((m) => (
           <Link key={m.id} className="df-row" to={path + '/' + m.id}>
-            <span className="df-icon-box"><CircleAlert aria-hidden="true" /></span>
+            <span className="df-icon-box">
+              {m.status === 'APPROVED' || m.status === 'PAID'
+                ? <CheckCircle2 aria-hidden="true" />
+                : <ClipboardList aria-hidden="true" />}
+            </span>
             <strong>
               {m.title}
-              <small>{m.revisions[0] ? 'Revision ' + m.revisions[0].number : 'Awaiting submission'}</small>
+              <small>{m.revisions[0] ? 'Revision ' + m.revisions[0].number : ['APPROVED', 'PAID', 'EVIDENCE_SUBMITTED'].includes(m.status) ? 'Historical record' : 'Awaiting submission'}</small>
             </strong>
             <Status status={m.status} />
             <span>{money(m)}</span>

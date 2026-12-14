@@ -132,11 +132,12 @@ async function journey(client, browser) {
   const field = (p, name, value) => p.getByLabel(name, { exact: true }).fill(value);
   const visible = (p, text) => p.getByText(text, { exact: false }).first().waitFor({ state: 'visible' });
   const shots = async (page, screen) => {
-    for (const width of [1440, 390]) {
+    for (const width of [1440, 390, 768, 320]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 1050 });
       await page.evaluate(() => document.fonts.ready);
       const root = page.locator('.df');
       assert(await root.evaluate((e) => e.scrollWidth <= e.clientWidth), 'Horizontal overflow');
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       const height = await root.evaluate((e) => e.scrollHeight);
       await page.setViewportSize({ width, height });
       await page.screenshot({ path: 'output/playwright/' + screen + '-' + width + '.png', fullPage: true });
@@ -208,6 +209,9 @@ async function journey(client, browser) {
   assert.equal(await noteField.inputValue(), 'Keep this text when the server fails.');
   assert.equal(await dev.getByText('Evidence saved to this draft.').count(), 0);
   assert(await dev.getByRole('button', { name: 'Submit revision 1' }).isDisabled());
+  await dev.getByRole('alert').getByRole('button', { name: 'Back to form' }).press('Enter');
+  assert(await saveButton.evaluate((el) => el === document.activeElement));
+  assert.equal(await noteField.inputValue(), 'Keep this text when the server fails.');
   const save = async (title, note) => {
     await field(dev, 'Evidence title', title);
     await field(dev, 'Delivery note', note);
@@ -280,6 +284,12 @@ async function journey(client, browser) {
   await shots(client, 'preview');
   await dev.reload();
   await visible(dev, 'Ready for internal preview');
+  const overview = await client.context().newPage();
+  await overview.goto(origin + '/#/overview');
+  await overview.getByRole('link', { name: project, exact: true }).first().click({ timeout: 8000 });
+  await overview.waitForURL(projectUrl, { timeout: 6000 });
+  await visible(overview, 'Revision 2');
+  await overview.close();
   const result = await prisma.milestone.findUniqueOrThrow({
     where: { id },
     include: {
@@ -313,6 +323,9 @@ async function journey(client, browser) {
   await dev.reload();
   await visible(dev, 'Delivery unavailable');
   assert.equal(await dev.getByText('No saved evidence yet.').count(), 0);
+  await dev.unroute('**/api/milestones/' + id);
+  await click(dev, 'Retry loading');
+  await visible(dev, 'Ready for internal preview');
   console.log(
     'PASS: two accounts, evidence, feedback, stale review, concurrent decisions',
     decisions,

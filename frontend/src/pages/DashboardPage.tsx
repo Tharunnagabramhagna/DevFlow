@@ -1108,11 +1108,11 @@ export const DashboardPage: React.FC = () => {
                         return (
                           <tr
                             key={proj.id}
-                            onClick={() => navigate('/projects')}
+                            onClick={() => navigate(isGuest ? '/projects' : '/delivery/' + proj.id)}
                             className="hover:bg-white/[0.02] transition-colors cursor-pointer group"
                           >
                             <td className="py-3.5 px-5 font-medium text-white">
-                              <Link to="/projects" onClick={event => event.stopPropagation()} className="group-hover:text-blue-400 transition-colors">
+                              <Link to={isGuest ? "/projects" : "/delivery/" + proj.id} onClick={event => event.stopPropagation()} className="group-hover:text-blue-400 transition-colors">
                                 {proj.title}
                               </Link>
                               <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">

@@ -28,6 +28,11 @@ export class EvidenceService {
       throw new BadRequestError(`Cannot attach evidence to a milestone in '${milestone.status}' status`);
     }
 
+    if (milestone.status === 'EVIDENCE_SUBMITTED' || milestone.project.isArchived ||
+        (milestone.assignedDeveloperId && milestone.assignedDeveloperId !== actorId)) {
+      throw new ForbiddenError('Only the assigned developer can edit an open delivery.');
+    }
+
     let fileKey: string | null = null;
     let fileName: string | null = null;
     let fileSize: number | null = null;
@@ -46,6 +51,11 @@ export class EvidenceService {
     }
 
     return await prisma.$transaction(async (tx) => {
+      const open = await tx.milestone.updateMany({
+        where: { id: milestoneId, status: milestone.status, project: { isArchived: false } },
+        data: { updatedAt: new Date() },
+      });
+      if (!open.count) throw new BadRequestError('Delivery changed. Reload before saving.');
       const evidence = await tx.evidence.create({
         data: {
           milestoneId,
@@ -84,7 +94,7 @@ export class EvidenceService {
           action: ActivityAction.EVIDENCE_SUBMITTED,
           entityType: 'EVIDENCE',
           entityId: evidence.id,
-          details: { title: evidence.title, type: evidence.type },
+          details: { type: evidence.type },
         },
         tx
       );
@@ -221,9 +231,14 @@ export class EvidenceService {
       throw new ForbiddenError('You can only delete evidence you uploaded or you must be a project OWNER/ADMIN');
     }
 
-    await prisma.evidence.update({
-      where: { id: evidenceId },
-      data: { isDeleted: true },
+    await prisma.$transaction(async tx => {
+      const open = await tx.milestone.updateMany({
+        where: { id: evidence.milestoneId, status: { in: ['PENDING', 'IN_PROGRESS', 'REJECTED'] },
+          project: { isArchived: false } },
+        data: { updatedAt: new Date() },
+      });
+      if (!open.count) throw new BadRequestError('Evidence is locked during review.');
+      await tx.evidence.update({ where: { id: evidenceId }, data: { isDeleted: true } });
     });
 
     return { success: true };

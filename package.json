@@ -7,6 +7,8 @@
     "frontend"
   ],
   "scripts": {
+    "typecheck": "npm run typecheck --prefix frontend && npm run typecheck --prefix backend",
+    "test:delivery": "node tests/e2e/delivery.cjs",
     "dev": "npm run dev --prefix frontend",
     "dev:frontend": "npm run dev --prefix frontend",
     "dev:backend": "npm run dev --prefix backend",
@@ -31,6 +33,7 @@
     "@prisma/client": "^5.22.0"
   },
   "devDependencies": {
+    "playwright": "^1.66.0",
     "prisma": "^5.22.0",
     "tsx": "^4.23.15"
   }

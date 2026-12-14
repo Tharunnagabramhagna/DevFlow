@@ -1,32 +1,33 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, lazy, Suspense } from 'react';
 import { HashRouter, Routes, Route, Navigate, useNavigate } from 'react-router-dom';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute';
 import { RoleGuard } from '@/components/layout/RoleGuard';
-import { LandingPage } from '@/pages/LandingPage';
-import { GetStartedPage } from '@/pages/GetStartedPage';
-import { LoginPage } from '@/pages/LoginPage';
-import { SignUpPage } from '@/pages/SignUpPage';
-import { OAuthCallbackPage } from '@/pages/OAuthCallbackPage';
-import { DashboardPage } from '@/pages/DashboardPage';
-import { ProjectsPage } from '@/pages/ProjectsPage';
-import { MilestonesPage } from '@/pages/MilestonesPage';
-import { EvidencePage } from '@/pages/EvidencePage';
-import { VerificationPage } from '@/pages/VerificationPage';
-import { MilestoneVerificationPage } from '@/pages/MilestoneVerificationPage';
-import { PaymentsPage } from '@/pages/PaymentsPage';
-import { PaymentActivityPage } from '@/pages/PaymentActivityPage';
-import { AnalyticsPage } from '@/pages/AnalyticsPage';
-import { IntegrationsPage } from '@/pages/IntegrationsPage';
-import { NotificationsPage } from '@/pages/NotificationsPage';
-import { SettingsPage } from '@/pages/SettingsPage';
-import { CareerProfilePage } from '@/pages/CareerProfilePage';
-import { FindDevelopersPage } from '@/pages/FindDevelopersPage';
-import { TalentPipelinePage } from '@/pages/TalentPipelinePage';
-import { FindOpportunitiesPage } from '@/pages/FindOpportunitiesPage';
-import { MyApplicationsPage } from '@/pages/MyApplicationsPage';
+
+const LandingPage = lazy(() => import('@/pages/LandingPage').then(m => ({ default: m.LandingPage })));
+const GetStartedPage = lazy(() => import('@/pages/GetStartedPage').then(m => ({ default: m.GetStartedPage })));
+const LoginPage = lazy(() => import('@/pages/LoginPage').then(m => ({ default: m.LoginPage })));
+const SignUpPage = lazy(() => import('@/pages/SignUpPage').then(m => ({ default: m.SignUpPage })));
+const OAuthCallbackPage = lazy(() => import('@/pages/OAuthCallbackPage').then(m => ({ default: m.OAuthCallbackPage })));
+const DashboardPage = lazy(() => import('@/pages/DashboardPage').then(m => ({ default: m.DashboardPage })));
+const ProjectsPage = lazy(() => import('@/pages/ProjectsPage').then(m => ({ default: m.ProjectsPage })));
+const MilestonesPage = lazy(() => import('@/pages/MilestonesPage').then(m => ({ default: m.MilestonesPage })));
+const EvidencePage = lazy(() => import('@/pages/EvidencePage').then(m => ({ default: m.EvidencePage })));
+const VerificationPage = lazy(() => import('@/pages/VerificationPage').then(m => ({ default: m.VerificationPage })));
+const MilestoneVerificationPage = lazy(() => import('@/pages/MilestoneVerificationPage').then(m => ({ default: m.MilestoneVerificationPage })));
+const PaymentsPage = lazy(() => import('@/pages/PaymentsPage').then(m => ({ default: m.PaymentsPage })));
+const PaymentActivityPage = lazy(() => import('@/pages/PaymentActivityPage').then(m => ({ default: m.PaymentActivityPage })));
+const AnalyticsPage = lazy(() => import('@/pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })));
+const IntegrationsPage = lazy(() => import('@/pages/IntegrationsPage').then(m => ({ default: m.IntegrationsPage })));
+const NotificationsPage = lazy(() => import('@/pages/NotificationsPage').then(m => ({ default: m.NotificationsPage })));
+const SettingsPage = lazy(() => import('@/pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
+const CareerProfilePage = lazy(() => import('@/pages/CareerProfilePage').then(m => ({ default: m.CareerProfilePage })));
+const FindDevelopersPage = lazy(() => import('@/pages/FindDevelopersPage').then(m => ({ default: m.FindDevelopersPage })));
+const TalentPipelinePage = lazy(() => import('@/pages/TalentPipelinePage').then(m => ({ default: m.TalentPipelinePage })));
+const FindOpportunitiesPage = lazy(() => import('@/pages/FindOpportunitiesPage').then(m => ({ default: m.FindOpportunitiesPage })));
+const MyApplicationsPage = lazy(() => import('@/pages/MyApplicationsPage').then(m => ({ default: m.MyApplicationsPage })));
 
 /**
  * Legacy /guest/* route adapter: enters Demo Mode for the requested persona
@@ -60,6 +61,7 @@ export const App: React.FC = () => {
     <ThemeProvider>
       <AuthProvider>
         <HashRouter>
+          <Suspense fallback={<div role="status" className="p-8">Loading workspace...</div>}>
           <Routes>
             {/* Public Landing & Authentication Pages */}
             <Route path="/" element={<LandingPage />} />
@@ -84,6 +86,9 @@ export const App: React.FC = () => {
             {/* Guarded Unified Dashboard Workspace Routes */}
             <Route element={<ProtectedRoute />}>
               <Route element={<AppLayout />}>
+                <Route path="/delivery/:projectId?/:milestoneId?/:view?" element={<Navigate to="/dashboard" replace />} />
+                <Route path="/repository-projects" element={<ProjectsPage />} />
+                <Route path="/overview" element={<DashboardPage />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/projects" element={<ProjectsPage />} />
                 <Route path="/milestones" element={<MilestonesPage />} />
@@ -212,6 +217,7 @@ export const App: React.FC = () => {
             {/* Fallback Catch-all Route */}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </Suspense>
         </HashRouter>
       </AuthProvider>
     </ThemeProvider>

@@ -1,8 +1,13 @@
-import { Router } from 'express';
+import { Router, RequestHandler } from 'express';
 import { ProjectMemberRole } from '@prisma/client';
 import { authenticate, requireNonGuest } from '../../middleware/auth';
 import { requireMilestoneRole, requireProjectRole } from '../../middleware/projectAuth';
 import { aiController } from './ai.controller';
+
+// No project or repository content leaves this release for model processing.
+const manualReview: RequestHandler = (_req, res) => {
+  res.status(503).json({ error: { code: 'AI_UNAVAILABLE', message: 'AI unavailable. Review the submitted evidence manually.' } });
+};
 
 // Router for Milestone AI Intelligence endpoints (/api/milestones/:id/ai)
 const milestoneAIRouter = Router({ mergeParams: true });
@@ -17,7 +22,7 @@ milestoneAIRouter.post(
     ProjectMemberRole.LEAD_DEVELOPER,
     ProjectMemberRole.MEMBER,
   ]),
-  aiController.runMilestonePipeline
+  manualReview
 );
 
 milestoneAIRouter.post(
@@ -29,7 +34,7 @@ milestoneAIRouter.post(
     ProjectMemberRole.LEAD_DEVELOPER,
     ProjectMemberRole.MEMBER,
   ]),
-  aiController.runEvidenceAnalysis
+  manualReview
 );
 
 milestoneAIRouter.post(
@@ -41,7 +46,7 @@ milestoneAIRouter.post(
     ProjectMemberRole.LEAD_DEVELOPER,
     ProjectMemberRole.MEMBER,
   ]),
-  aiController.runMilestoneVerification
+  manualReview
 );
 
 milestoneAIRouter.post(
@@ -53,7 +58,7 @@ milestoneAIRouter.post(
     ProjectMemberRole.LEAD_DEVELOPER,
     ProjectMemberRole.MEMBER,
   ]),
-  aiController.runRiskDetection
+  manualReview
 );
 
 milestoneAIRouter.post(
@@ -65,7 +70,7 @@ milestoneAIRouter.post(
     ProjectMemberRole.LEAD_DEVELOPER,
     ProjectMemberRole.MEMBER,
   ]),
-  aiController.runPaymentCoordination
+  manualReview
 );
 
 milestoneAIRouter.get(
@@ -94,7 +99,7 @@ projectAIRouter.post(
     ProjectMemberRole.LEAD_DEVELOPER,
     ProjectMemberRole.MEMBER,
   ]),
-  aiController.runProjectMonitoring
+  manualReview
 );
 
 projectAIRouter.get(
@@ -125,7 +130,7 @@ aiCompatibilityRouter.post(
     ProjectMemberRole.LEAD_DEVELOPER,
     ProjectMemberRole.MEMBER,
   ]),
-  aiController.runMilestoneVerification
+  manualReview
 );
 
 aiCompatibilityRouter.post(
@@ -137,6 +142,6 @@ aiCompatibilityRouter.post(
     ProjectMemberRole.LEAD_DEVELOPER,
     ProjectMemberRole.MEMBER,
   ]),
-  aiController.runMilestoneVerification
+  manualReview
 );
 

@@ -1,0 +1,48 @@
+name: Delivery
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  delivery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: devflow
+          POSTGRES_PASSWORD: local-ci-only
+          POSTGRES_DB: devflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U devflow -d devflow_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://devflow:local-ci-only@127.0.0.1:5432/devflow_test
+      DATABASE_URL: postgresql://devflow:local-ci-only@127.0.0.1:5432/devflow_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+      - run: npm ci --include=optional
+      - run: npm ci --prefix backend
+      - run: npm run db:generate
+      - run: npm run db:migrate:deploy
+      - run: npm run typecheck
+      - run: npm test --prefix backend
+      - run: npm run build --prefix backend
+      - run: npm run build
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:delivery
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: delivery-screens
+          path: output/playwright/*.png
+          if-no-files-found: ignore

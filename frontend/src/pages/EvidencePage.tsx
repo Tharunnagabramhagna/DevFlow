@@ -180,11 +180,8 @@ export const EvidencePage: React.FC = () => {
   };
 
   const handleReverify = () => {
-    setIsReverifying(true);
-    setTimeout(() => {
-      setIsReverifying(false);
-      showToast('AST code verification re-run completed with 98.4% score.');
-    }, 1200);
+    setIsReverifying(false);
+    showToast('Demo only. AI verification is unavailable.');
   };
 
   const handleSubmitEvidence = (e: React.FormEvent) => {

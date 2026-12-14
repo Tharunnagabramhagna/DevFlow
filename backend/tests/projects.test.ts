@@ -32,6 +32,7 @@ vi.mock('../src/config/database', () => {
       deleteMany: vi.fn(),
     },
     projectInvitation: {
+      updateMany: vi.fn().mockResolvedValue({count: 1}),
       create: vi.fn(),
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -311,7 +312,7 @@ describe('Phase 3: Projects & Membership Management', () => {
         where: { id: 'proj-1' },
         data: { leadDeveloperId: 'dev-user-id' },
       });
-      expect(prisma.projectInvitation.update).toHaveBeenCalledWith(
+      expect(prisma.projectInvitation.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ status: InvitationStatus.ACCEPTED }),
         })

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { ExternalLink, CheckCircle2, RefreshCw, Shield, ArrowRight, Zap, Sparkles } from 'lucide-react';
 
 interface IntegrationsTabProps {
@@ -45,24 +45,10 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
   onOpenIntegrationsHub,
   onActionFeedback,
 }) => {
-  const [syncingGithub, setSyncingGithub] = useState(false);
-  const [syncingPaypal, setSyncingPaypal] = useState(false);
-
-  const handleSyncGithub = () => {
-    setSyncingGithub(true);
-    setTimeout(() => {
-      setSyncingGithub(false);
-      onActionFeedback('GitHub Repositories Synchronized', 'Latest commit refs and webhook signatures verified.', 'success');
-    }, 800);
-  };
-
-  const handleSyncPaypal = () => {
-    setSyncingPaypal(true);
-    setTimeout(() => {
-      setSyncingPaypal(false);
-      onActionFeedback('PayPal Webhook Status Active', 'Webhook listener verified with sandbox settlement endpoints.', 'success');
-    }, 800);
-  };
+  const syncingGithub = false;
+  const syncingPaypal = false;
+  const handleSyncGithub = onOpenIntegrationsHub;
+  const handleSyncPaypal = () => onActionFeedback('Payments paused', 'Invoice dispatch is disabled.', 'info');
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">

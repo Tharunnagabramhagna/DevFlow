@@ -527,9 +527,9 @@ html.light .text-teal-300 {
 }
 
 /* 10. Form Controls, Search Bars, Selects & Textareas (Glass Inputs) */
-html.light input:not([type="checkbox"]):not([type="radio"]),
-html.light select,
-html.light textarea {
+html.light input:not(.df *):not([type="checkbox"]):not([type="radio"]),
+html.light select:not(.df *),
+html.light textarea:not(.df *) {
   background-color: rgba(255, 255, 255, 0.75) !important;
   backdrop-filter: blur(8px) !important;
   -webkit-backdrop-filter: blur(8px) !important;
@@ -537,9 +537,9 @@ html.light textarea {
   border-color: rgba(203, 213, 225, 0.8) !important;
 }
 
-html.dark input:not([type="checkbox"]):not([type="radio"]),
-html.dark select,
-html.dark textarea {
+html.dark input:not(.df *):not([type="checkbox"]):not([type="radio"]),
+html.dark select:not(.df *),
+html.dark textarea:not(.df *) {
   background-color: rgba(255, 255, 255, 0.05) !important;
   backdrop-filter: blur(8px) !important;
   -webkit-backdrop-filter: blur(8px) !important;
@@ -547,22 +547,22 @@ html.dark textarea {
   border-color: rgba(255, 255, 255, 0.12) !important;
 }
 
-html.light input::placeholder,
-html.light textarea::placeholder {
+html.light input:not(.df *)::placeholder,
+html.light textarea:not(.df *)::placeholder {
   color: #94A3B8 !important;
 }
 
-html.dark input::placeholder,
-html.dark textarea::placeholder {
+html.dark input:not(.df *)::placeholder,
+html.dark textarea:not(.df *)::placeholder {
   color: #64748B !important;
 }
 
-html.light option {
+html.light option:not(.df *) {
   background-color: #FFFFFF !important;
   color: #0F172A !important;
 }
 
-html.dark option {
+html.dark option:not(.df *) {
   background-color: #0F172A !important;
   color: #F8FAFC !important;
 }

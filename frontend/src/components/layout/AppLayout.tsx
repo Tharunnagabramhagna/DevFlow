@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { DeliveryWorkspace } from '@/delivery/DeliveryWorkspace';
 import { Sidebar } from './Sidebar';
 import { SidebarProvider, useSidebar } from '@/contexts/SidebarContext';
 import { useAuth } from '@/contexts/AuthContext';
@@ -35,6 +36,12 @@ const AppLayoutInner: React.FC = () => {
     }
   }, [location.pathname, location.state, closeMobileSidebar]);
 
+  // Keep the original sample screens behind the guest banner. All signed-in delivery
+  // links go through one workspace with explicit project and revision selection.
+  if (!isGuest && /^\/(dashboard|delivery|projects|invitations|milestones|evidence|agents|verification|milestone-verification|invoices|payments)(\/|$)/.test(location.pathname)) {
+    return <DeliveryWorkspace key={location.pathname} />;
+  }
+
   const roleSignupPath =
     effectiveRole === 'DEVELOPER' ? '/signup/developer' : '/signup/client';
   const roleLoginPath =
@@ -68,7 +75,7 @@ const AppLayoutInner: React.FC = () => {
             <div className="flex items-center gap-2 truncate pr-2">
               <span className="w-2 h-2 rounded-full bg-teal-500 dark:bg-teal-400 animate-pulse shrink-0" />
               <span className="font-semibold text-teal-700 dark:text-teal-300 uppercase tracking-wider text-[10px] px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-500/20 border border-teal-300 dark:border-teal-500/40 shrink-0 font-mono">
-                {isClient ? 'CLIENT GUEST' : 'DEVELOPER GUEST'}
+                {isClient ? 'Demo / Client' : 'Demo / Developer'}
               </span>
               <span className="text-teal-900 dark:text-slate-300 truncate text-xs">
                 {isClient

@@ -74,7 +74,7 @@ export class GeminiProvider implements IAIProvider {
       try {
         jsonPayload = JSON.parse(responseText);
       } catch (err) {
-        logger.error('Failed to parse Gemini response as JSON', { responseText, error: err });
+        logger.error('Failed to parse Gemini response as JSON');
         throw new BadRequestError('AI model returned an invalid JSON structure');
       }
 
@@ -90,10 +90,10 @@ export class GeminiProvider implements IAIProvider {
       };
     } catch (err: any) {
       if (err instanceof z.ZodError) {
-        logger.error('Gemini response failed schema validation', { errors: err.errors });
+        logger.error('Gemini response failed schema validation');
         throw new BadRequestError('AI model output did not match expected schema', err.errors);
       }
-      logger.error('Gemini API call failed', { error: err.message });
+      logger.error('Gemini API call failed');
       throw err;
     }
   }

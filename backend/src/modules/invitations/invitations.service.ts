@@ -45,11 +45,10 @@ export class InvitationsService {
   /**
    * Accepts an invitation atomically.
    */
-  async acceptInvitation(userId: string, rawToken: string) {
-    const tokenHash = hashToken(rawToken);
+  async acceptInvitation(userId: string, rawToken: string, byId = false) {
 
     const invitation = await prisma.projectInvitation.findUnique({
-      where: { tokenHash },
+      where: byId ? { id: rawToken } : { tokenHash: hashToken(rawToken) },
       include: {
         project: true,
       },
@@ -104,6 +103,11 @@ export class InvitationsService {
     }
 
     return await prisma.$transaction(async (tx) => {
+      const claim = await tx.projectInvitation.updateMany({
+        where: { id: invitation.id, status: 'PENDING', expiresAt: { gt: new Date() }, project: { isArchived: false } },
+        data: { status: 'ACCEPTED', acceptedAt: new Date() },
+      });
+      if (claim.count !== 1) throw new ConflictError('Invitation no longer available');
       // Check if user is already a member
       const existingMember = await tx.projectMember.findUnique({
         where: {
@@ -115,10 +119,6 @@ export class InvitationsService {
       });
 
       if (existingMember) {
-        await tx.projectInvitation.update({
-          where: { id: invitation.id },
-          data: { status: InvitationStatus.ACCEPTED, acceptedAt: new Date() },
-        });
         return { message: 'You are already a member of this project', member: existingMember };
       }
 
@@ -150,15 +150,6 @@ export class InvitationsService {
         },
       });
 
-      // Mark invitation accepted
-      await tx.projectInvitation.update({
-        where: { id: invitation.id },
-        data: {
-          status: InvitationStatus.ACCEPTED,
-          acceptedAt: new Date(),
-        },
-      });
-
       // Send in-app notification to inviter
       await notificationService.sendNotification(
         {
@@ -166,7 +157,7 @@ export class InvitationsService {
           type: NotificationType.INVITATION_ACCEPTED,
           title: 'Invitation Accepted',
           message: `${user.name} accepted your invitation to join "${invitation.project.title}" as ${invitation.role}`,
-          linkUrl: `/projects/${invitation.projectId}`,
+          linkUrl: `/delivery/${invitation.projectId}`,
         },
         tx
       );

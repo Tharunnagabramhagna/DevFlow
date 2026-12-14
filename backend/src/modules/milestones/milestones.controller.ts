@@ -60,10 +60,16 @@ export class MilestonesController {
     }
   }
 
+  async preview(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.set('Cache-Control', 'private, no-store').json(await milestonesService.preview(req.params.id));
+    } catch (err) { next(err); }
+  }
+
   async submitMilestone(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const user = assertVerifiedUser(req);
-      const milestone = await milestonesService.submitMilestone(user.id, req.params.id, user.role);
+      const milestone = await milestonesService.submitMilestone(user.id, req.params.id, user.role, req.body);
       res.status(200).json(milestone);
     } catch (err) {
       next(err);

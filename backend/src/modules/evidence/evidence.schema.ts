@@ -9,7 +9,7 @@ export const SubmitEvidenceSchema = z.object({
   githubPrNumber: z.coerce.number().int().positive().optional(),
   githubRepoOwner: z.string().trim().optional(),
   githubRepoName: z.string().trim().optional(),
-  externalUrl: z.string().trim().url('Invalid URL format').optional(),
+  externalUrl: z.string().trim().url('Invalid URL format').refine(url => /^https?:\/\//i.test(url), 'Use an HTTP or HTTPS link').optional(),
   textNote: z.string().trim().max(10000, 'Text note cannot exceed 10000 characters').optional(),
 }).superRefine((data, ctx) => {
   if (data.type === EvidenceType.GITHUB_COMMIT && !data.githubCommitSha) {

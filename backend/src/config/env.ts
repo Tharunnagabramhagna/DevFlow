@@ -159,7 +159,7 @@ export const CombinedEnvSchema = z.object({
   EMAIL_FROM: z.string().default('noreply@devflow.dev'),
 
   // AI Configuration
-  AI_PROVIDER: z.enum(['mock', 'gemini']).default('mock'),
+  AI_PROVIDER: z.enum(['disabled', 'mock', 'gemini']).default('mock'),
   GEMINI_API_KEY: z.preprocess(
     emptyToUndefined,
     z.string().optional().default(process.env.AI_PROVIDER_API_KEY || '')

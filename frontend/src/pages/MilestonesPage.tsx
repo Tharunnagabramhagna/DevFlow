@@ -2,7 +2,7 @@ import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { devFlowApi } from '@/services/api';
-import { Milestone, Requirement, Project } from '@/types';
+import { Milestone, Project } from '@/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { GuestGuardModal } from '@/components/common';
 import {
@@ -86,8 +86,8 @@ export const MilestonesPage: React.FC = () => {
   // New Milestone Modal State
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
-  const [newAmount, setNewAmount] = useState('3200.00');
-  const [newDueDate, setNewDueDate] = useState('2026-11-28');
+  const [newAmount, setNewAmount] = useState('');
+  const [newDueDate, setNewDueDate] = useState('');
   const [newDesc, setNewDesc] = useState('');
   const [newCriteria, setNewCriteria] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState('');
@@ -172,39 +172,17 @@ export const MilestonesPage: React.FC = () => {
     if (!newTitle.trim() || !newAmount || !newDueDate) return;
 
     setIsSubmitting(true);
-    const criteriaList: Requirement[] = newCriteria
-      .split('\n')
-      .filter((line) => line.trim().length > 0)
-      .map((line, idx) => ({
-        id: `req_custom_${Date.now()}_${idx}`,
-        milestoneId: '',
-        title: line.trim(),
-        description: line.trim(),
-        satisfied: true,
-      }));
-
+    const requirements = newCriteria.split('\n').map(line => line.trim()).filter(Boolean);
     try {
       const res = await devFlowApi.createMilestone({
-        projectId: selectedProjectId || (projects[0]?.id || 'proj_devflow_01'),
+        projectId: selectedProjectId,
         title: newTitle.trim(),
-        description: newDesc.trim() || 'Custom deliverable scope.',
-        order: milestones.length + 1,
-        amount: parseFloat(newAmount) || 2500,
-        currency: 'USD',
+        description: newDesc.trim(),
+        orderIndex: milestones.filter(m => m.projectId === selectedProjectId).length,
+        paymentAmount: Number(newAmount),
+        currency: projects.find(p => p.id === selectedProjectId)?.currency || 'USD',
         dueDate: newDueDate,
-        status: 'in_progress',
-        requirements:
-          criteriaList.length > 0
-            ? criteriaList
-            : [
-                {
-                  id: `req_default_${Date.now()}`,
-                  milestoneId: '',
-                  title: 'Core module implementation verified',
-                  description: 'All unit test suites green and documentation updated.',
-                  satisfied: true,
-                },
-              ],
+        requirements,
       });
 
       const parent = projects.find((p) => p.id === res.data.projectId);
@@ -266,31 +244,7 @@ export const MilestonesPage: React.FC = () => {
     }
   };
 
-  const handleGenerateInvoice = async (milestoneId: string) => {
-    if (isGuest) {
-      setGuardActionTitle('Generate PayPal Invoice');
-      setIsGuestGuardOpen(true);
-      return;
-    }
-    if (!isClient) {
-      showToast('Client Action Only', 'Only client accounts can generate invoices.', 'error');
-      return;
-    }
-    try {
-      const res = await devFlowApi.generatePayPalInvoice(milestoneId);
-      showToast(
-        'PayPal Invoice Dispatched',
-        `Invoice ${res.data.invoiceNumber} ($${res.data.amount.toFixed(2)} USD) drafted via PayPal API.`
-      );
-      setMilestones((prev) =>
-        prev.map((m) =>
-          m.id === milestoneId ? { ...m, status: 'invoiced', invoice: res.data } : m
-        )
-      );
-    } catch {
-      showToast('Invoicing Failed', 'Could not generate invoice.', 'error');
-    }
-  };
+
 
   // Filter Logic
   const filteredMilestones = useMemo(() => {
@@ -890,10 +844,7 @@ export const MilestonesPage: React.FC = () => {
                                 </button>
                                 <button
                                   onClick={async () => {
-                                    const approved = await handleClientApprove(selectedMilestone.id);
-                                    if (approved) {
-                                      await handleGenerateInvoice(selectedMilestone.id);
-                                    }
+                                    await handleClientApprove(selectedMilestone.id);
                                   }}
                                   className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white font-bold text-xs sm:text-sm shadow-lg shadow-blue-600/30 transition-all flex items-center gap-2 cursor-pointer"
                                 >

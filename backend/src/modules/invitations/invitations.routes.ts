@@ -12,6 +12,9 @@ router.get(
   invitationsController.getUserInvitations
 );
 
+// The service checks the authenticated account's email for both invitation paths.
+router.post('/mine/:invitationId/accept', invitationsController.acceptInvitation);
+
 // Accept invitation
 router.post(
   '/:token/accept',

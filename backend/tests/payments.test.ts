@@ -214,99 +214,13 @@ describe('Phase 5: Payments & Invoicing REST Integration Suite', () => {
   });
 
   describe('Invoice Creation (POST /api/payments/invoices)', () => {
-    it('creates and sends PayPal draft invoice when authorized by project owner/client', async () => {
-      (prisma.milestone.findUnique as any).mockResolvedValue({
-        id: '22222222-2222-2222-2222-222222222222',
-        title: 'Backend API Implementation',
-        description: 'Complete Phase 5 PayPal Integration',
-        paymentAmount: new Prisma.Decimal('2500.00'),
-        currency: 'USD',
-        projectId: '11111111-1111-1111-1111-111111111111',
-        project: {
-          id: '11111111-1111-1111-1111-111111111111',
-          createdById: 'user-owner',
-          clientId: 'user-client',
-          client: { email: 'client@example.com', name: 'Acme Client' },
-          createdBy: { email: 'owner@example.com' },
-          leadDeveloper: { email: 'lead@example.com' },
-          members: [
-            { userId: 'user-owner', role: ProjectMemberRole.OWNER },
-            { userId: 'user-client', role: ProjectMemberRole.CLIENT },
-          ],
-        },
-        assignedDeveloper: { email: 'freelancer@example.com' },
-      });
-
-      // No active payment exists
-      (prisma.payment.findFirst as any).mockResolvedValue(null);
-      (prisma.payment.count as any).mockResolvedValue(0);
-
-      (prisma.payment.create as any).mockResolvedValue({
-        id: '33333333-3333-3333-3333-333333333333',
-        milestoneId: '22222222-2222-2222-2222-222222222222',
-        createdById: 'user-owner',
-        invoiceVersion: 1,
-        status: PaymentStatus.CREATING,
-        snapshotAmount: new Prisma.Decimal('2500.00'),
-        snapshotCurrency: 'USD',
-        payerEmail: 'client@example.com',
-        beneficiaryEmail: 'freelancer@example.com',
-      });
-
-      (prisma.payment.update as any).mockResolvedValue({
-        id: '33333333-3333-3333-3333-333333333333',
-        milestoneId: '22222222-2222-2222-2222-222222222222',
-        status: PaymentStatus.SENT,
-        paypalInvoiceId: 'INV2-MOCK-TEST',
-        paypalInvoiceUrl: 'https://www.sandbox.paypal.com/invoice/payerView/details/INV2-MOCK-TEST',
-      });
-
-      const res = await request(app)
-        .post('/api/payments/invoices')
-        .set('Authorization', `Bearer ${ownerToken}`)
-        .send({
-          milestoneId: '22222222-2222-2222-2222-222222222222',
-          note: 'Approved delivery for milestone 1',
-        });
-
-      expect(res.status).toBe(201);
-      expect(res.body.status).toBe(PaymentStatus.SENT);
-      expect(res.body.paypalInvoiceId).toBeDefined();
-    });
-
-    it('rejects invoice creation with 409 Conflict if active invoice already exists', async () => {
-      (prisma.milestone.findUnique as any).mockResolvedValue({
-        id: '22222222-2222-2222-2222-222222222222',
-        title: 'Backend API Implementation',
-        paymentAmount: new Prisma.Decimal('2500.00'),
-        currency: 'USD',
-        projectId: '11111111-1111-1111-1111-111111111111',
-        project: {
-          id: '11111111-1111-1111-1111-111111111111',
-          createdById: 'user-owner',
-          members: [{ userId: 'user-owner', role: ProjectMemberRole.OWNER }],
-          createdBy: { email: 'owner@example.com' },
-        },
-      });
-
-      // Active payment already exists
-      (prisma.payment.findFirst as any).mockResolvedValue({
-        id: 'pay-existing-active',
-        milestoneId: '22222222-2222-2222-2222-222222222222',
-        status: PaymentStatus.SENT,
-        paypalInvoiceId: 'INV2-ALREADY-EXISTS',
-        referenceId: 'INV-MILESTONE-V1',
-      });
-
-      const res = await request(app)
-        .post('/api/payments/invoices')
-        .set('Authorization', `Bearer ${ownerToken}`)
-        .send({
-          milestoneId: '22222222-2222-2222-2222-222222222222',
-        });
-
-      expect(res.status).toBe(409);
-      expect(res.body.error.message).toContain('active invoice already exists');
+    it.each(['invoices', 'invoices/generate'])('disables dispatch via %s before any reservation', async path => {
+      const res = await request(app).post('/api/payments/' + path)
+        .set('Authorization', 'Bearer ' + ownerToken)
+        .send({milestoneId:'22222222-2222-4222-8222-222222222222'});
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('DISPATCH_DISABLED');
+      expect(prisma.payment.create).not.toHaveBeenCalled();
     });
 
     it('rejects invoice creation if user lacks project OWNER or CLIENT role', async () => {

@@ -12,6 +12,29 @@ import {
 } from './projects.schema';
 
 export class ProjectsService {
+  // Do not return repository caches, access tokens or evidence in workspace lists.
+  async deliveryIndex(userId: string, projectId?: string) {
+    const where: Prisma.ProjectWhereInput = {
+      isArchived: false, id: projectId,
+      OR: [{ createdById: userId }, { clientId: userId }, { leadDeveloperId: userId }, { members: { some: { userId } } }],
+    };
+    if (!projectId) return prisma.project.findMany({
+      where, orderBy: { createdAt: 'desc' },
+      select: { id: true, title: true, currency: true, _count: { select: { milestones: true, members: true } } },
+    });
+    const project = await prisma.project.findFirst({
+      where, select: {
+        id: true, title: true, clientId: true, createdById: true, currency: true,
+        members: { select: { user: { select: { id: true, name: true } }, role: true } },
+        milestones: { orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }],
+          select: { id: true, title: true, status: true, currency: true, paymentAmount: true,
+            revisions: { orderBy: { number: 'desc' }, take: 1, select: { number: true } } } },
+      },
+    });
+    if (!project) throw new NotFoundError('This project is unavailable.');
+    return project;
+  }
+
   /**
    * Creates a new project and atomically adds the creator as an OWNER member.
    */
@@ -369,8 +392,10 @@ export class ProjectsService {
       }
     }
 
-    await prisma.projectMember.delete({
-      where: { id: member.id },
+    await prisma.$transaction(async tx => {
+      await tx.projectMember.delete({ where: { id: member.id } });
+      await tx.project.updateMany({ where: { id: projectId, leadDeveloperId: targetUserId }, data: { leadDeveloperId: null } });
+      await tx.project.updateMany({ where: { id: projectId, clientId: targetUserId }, data: { clientId: null } });
     });
 
     return { success: true };
@@ -444,7 +469,7 @@ export class ProjectsService {
             type: NotificationType.INVITATION_RECEIVED,
             title: 'Project Invitation Received',
             message: `You have been invited to join project "${project.title}" as ${input.role}`,
-            linkUrl: `/invitations?token=${rawToken}`,
+            linkUrl: '/delivery',
           },
           tx
         );

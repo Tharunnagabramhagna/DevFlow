@@ -1,6 +1,14 @@
-import { Prisma, Milestone, MilestoneStatus, ActivityAction, NotificationType, Role } from '@prisma/client';
+import {
+  Prisma,
+  Milestone,
+  MilestoneApproval,
+  MilestoneStatus,
+  ActivityAction,
+  NotificationType,
+  Role,
+} from '@prisma/client';
 import { prisma } from '../../config/database';
-import { BadRequestError, NotFoundError, ForbiddenError } from '../../utils/errors';
+import { BadRequestError, NotFoundError, ForbiddenError, ConflictError } from '../../utils/errors';
 import { generateSecureToken } from '../../utils/crypto';
 import { activityService } from '../../services/activity.service';
 import { notificationService } from '../../services/notification.service';
@@ -8,8 +16,14 @@ import {
   CreateMilestoneInput,
   UpdateMilestoneInput,
   ReviewMilestoneInput,
+  SubmitMilestoneInput,
   MilestoneQueryInput,
 } from './milestones.schema';
+
+// Serialize workflow transitions on the same row, then re-read under READ COMMITTED.
+async function lockMilestone(tx: Prisma.TransactionClient, id: string) {
+  await tx.$queryRaw`SELECT id FROM milestones WHERE id = ${id} FOR UPDATE`;
+}
 
 export class MilestonesService {
   /**
@@ -25,6 +39,9 @@ export class MilestonesService {
       throw new NotFoundError(`Project with ID ${projectId} not found`);
     }
 
+    if (project.isArchived || project.clientId !== actorId) {
+      throw new ForbiddenError('Only the active project client can define milestones.');
+    }
     // Validate assigned developer is a member if provided
     if (input.assignedDeveloperId) {
       const isMember = project.members.some((m) => m.userId === input.assignedDeveloperId);
@@ -60,9 +77,9 @@ export class MilestonesService {
           action: ActivityAction.MILESTONE_CREATED,
           entityType: 'MILESTONE',
           entityId: milestone.id,
-          details: { title: milestone.title, paymentAmount: input.paymentAmount },
+          details: { paymentAmount: input.paymentAmount },
         },
-        tx
+        tx,
       );
 
       return milestone;
@@ -161,6 +178,10 @@ export class MilestonesService {
             uploadedBy: { select: { id: true, name: true, email: true, avatarUrl: true } },
           },
         },
+        revisions: {
+          orderBy: { number: 'desc' },
+          include: { approval: { include: { approvedBy: { select: { name: true } } } } },
+        },
         approvals: {
           orderBy: { createdAt: 'desc' },
           include: {
@@ -183,7 +204,7 @@ export class MilestonesService {
   async updateMilestone(
     actorId: string,
     milestoneId: string,
-    input: UpdateMilestoneInput
+    input: UpdateMilestoneInput,
   ): Promise<Milestone> {
     const milestone = await prisma.milestone.findUnique({
       where: { id: milestoneId },
@@ -212,19 +233,32 @@ export class MilestonesService {
     }
 
     return await prisma.$transaction(async (tx) => {
+      await lockMilestone(tx, milestoneId);
+      const current = await tx.milestone.findUniqueOrThrow({
+        where: { id: milestoneId },
+        include: { project: true },
+      });
+      if (
+        current.project.isArchived ||
+        current.project.clientId !== actorId ||
+        current.submittedAt ||
+        !['PENDING', 'IN_PROGRESS'].includes(current.status)
+      ) {
+        throw new ConflictError('Only unsubmitted milestones can be edited by the project client.');
+      }
       const updated = await tx.milestone.update({
         where: { id: milestoneId },
         data: {
           title: input.title,
           description: input.description,
           requirements: input.requirements,
-          paymentAmount: input.paymentAmount !== undefined ? new Prisma.Decimal(input.paymentAmount) : undefined,
+          paymentAmount:
+            input.paymentAmount !== undefined ? new Prisma.Decimal(input.paymentAmount) : undefined,
           currency: input.currency,
           dueDate: input.dueDate,
           assignedDeveloperId: input.assignedDeveloperId,
           orderIndex: input.orderIndex,
           isPubliclyVisible: input.isPubliclyVisible,
-          status: input.status,
         },
       });
 
@@ -235,9 +269,9 @@ export class MilestonesService {
           action: ActivityAction.MILESTONE_UPDATED,
           entityType: 'MILESTONE',
           entityId: milestoneId,
-          details: input as Record<string, unknown>,
+          details: { fields: Object.keys(input) },
         },
-        tx
+        tx,
       );
 
       return updated;
@@ -262,7 +296,18 @@ export class MilestonesService {
     }
 
     await prisma.$transaction(async (tx) => {
-      await tx.milestoneApproval.deleteMany({ where: { milestoneId } });
+      await lockMilestone(tx, milestoneId);
+      const current = await tx.milestone.findUniqueOrThrow({
+        where: { id: milestoneId },
+        include: { project: true },
+      });
+      if (
+        current.project.clientId !== actorId ||
+        current.submittedAt ||
+        !['PENDING', 'IN_PROGRESS'].includes(current.status)
+      ) {
+        throw new ConflictError('Delivery history cannot be deleted.');
+      }
       await tx.evidence.deleteMany({ where: { milestoneId } });
       await tx.milestone.delete({ where: { id: milestoneId } });
     });
@@ -270,41 +315,124 @@ export class MilestonesService {
     return { success: true };
   }
 
-  /**
-   * Submits a milestone for review.
-   * Requires at least 1 non-deleted evidence record.
-   */
-  async submitMilestone(actorId: string, milestoneId: string, actorRole?: Role): Promise<Milestone> {
-    if (actorRole === Role.CLIENT) {
-      throw new ForbiddenError('Clients cannot submit developer deliverables on behalf of developers.');
-    }
-
+  /** Only the latest immutable approval can produce a preview. No side effects. */
+  async preview(milestoneId: string) {
     const milestone = await prisma.milestone.findUnique({
       where: { id: milestoneId },
-      include: {
-        project: true,
-        evidence: { where: { isDeleted: false } },
+      select: {
+        status: true,
+        projectId: true,
+        project: { select: { isArchived: true, clientId: true } },
+        revisions: {
+          orderBy: { number: 'desc' },
+          take: 1,
+          select: {
+            id: true,
+            number: true,
+            projectTitle: true,
+            title: true,
+            developerName: true,
+            clientName: true,
+            clientId: true,
+            paymentAmount: true,
+            currency: true,
+            approval: { select: { id: true, decision: true, approvedById: true, createdAt: true } },
+          },
+        },
       },
     });
-
-    if (!milestone) {
-      throw new NotFoundError(`Milestone with ID ${milestoneId} not found`);
+    const latest = milestone?.revisions[0];
+    if (
+      milestone?.project.isArchived ||
+      milestone?.status !== 'APPROVED' ||
+      !latest ||
+      milestone.project.clientId !== latest.clientId ||
+      latest.approval?.decision !== 'APPROVED' ||
+      latest.approval.approvedById !== latest.clientId
+    ) {
+      throw new ConflictError('Preview requires approval of the current revision.');
     }
+    return { ...latest, projectId: milestone.projectId };
+  }
 
-    if (milestone.status === MilestoneStatus.PAID || milestone.status === MilestoneStatus.APPROVED) {
-      throw new BadRequestError(`Cannot submit milestone in ${milestone.status} state`);
-    }
-
-    if (milestone.evidence.length === 0) {
-      throw new BadRequestError('Cannot submit milestone without evidence. Please attach at least one evidence item first.');
-    }
-
-    return await prisma.$transaction(async (tx) => {
+  async submitMilestone(actorId: string, milestoneId: string, actorRole: Role, input: SubmitMilestoneInput) {
+    if (actorRole !== Role.FREELANCER) throw new ForbiddenError('Only developers can submit work.');
+    return prisma.$transaction(async (tx) => {
+      await lockMilestone(tx, milestoneId);
+      const milestone = await tx.milestone.findUnique({
+        where: { id: milestoneId },
+        include: {
+          project: {
+            include: {
+              client: { select: { id: true, name: true } },
+              members: { where: { userId: actorId, role: { in: ['OWNER', 'MEMBER', 'LEAD_DEVELOPER'] } } },
+            },
+          },
+          revisions: { orderBy: { number: 'desc' }, take: 1, select: { number: true } },
+          evidence: {
+            where: { isDeleted: false },
+            orderBy: { createdAt: 'asc' },
+            select: {
+              id: true,
+              title: true,
+              type: true,
+              textNote: true,
+              description: true,
+              externalUrl: true,
+              githubCommitSha: true,
+              githubPrNumber: true,
+              fileName: true,
+              githubRepoOwner: true,
+              githubRepoName: true,
+              uploadedById: true,
+            },
+          },
+        },
+      });
+      if (!milestone) throw new NotFoundError('Milestone not found');
+      if (!milestone.evidence.length) throw new BadRequestError('Cannot submit milestone without evidence');
+      const { project } = milestone;
+      if (
+        !project.client ||
+        project.isArchived ||
+        project.client.id === actorId ||
+        (!project.members.length && project.leadDeveloperId !== actorId) ||
+        (milestone.assignedDeveloperId && milestone.assignedDeveloperId !== actorId)
+      ) {
+        throw new ForbiddenError('An active project, assigned developer and client are required.');
+      }
+      const previous = milestone.revisions[0]?.number ?? 0;
+      const selected = new Set(input.evidenceIds);
+      if (
+        !['PENDING', 'IN_PROGRESS', 'REJECTED'].includes(milestone.status) ||
+        input.previousRevision !== previous ||
+        selected.size !== milestone.evidence.length ||
+        milestone.evidence.some((e) => !selected.has(e.id))
+      ) {
+        throw new ConflictError('This delivery changed. Reload before submitting.');
+      }
+      const developer = await tx.user.findUniqueOrThrow({ where: { id: actorId }, select: { name: true } });
+      const revision = await tx.milestoneRevision.create({
+        data: {
+          milestoneId,
+          number: previous + 1,
+          submittedById: actorId,
+          developerName: developer.name,
+          clientId: project.client.id,
+          clientName: project.client.name,
+          projectTitle: project.title,
+          title: milestone.title,
+          requirements: milestone.requirements,
+          evidence: milestone.evidence,
+          paymentAmount: milestone.paymentAmount,
+          currency: milestone.currency,
+        },
+      });
       const updated = await tx.milestone.update({
         where: { id: milestoneId },
         data: {
           status: MilestoneStatus.EVIDENCE_SUBMITTED,
-          submittedAt: new Date(),
+          submittedAt: revision.submittedAt,
           submittedById: actorId,
         },
       });
@@ -318,9 +446,9 @@ export class MilestonesService {
             type: NotificationType.MILESTONE_SUBMITTED,
             title: 'Milestone Submitted for Review',
             message: `Milestone "${milestone.title}" in project "${milestone.project.title}" has been submitted with evidence for your review.`,
-            linkUrl: `/projects/${milestone.projectId}/milestones/${milestone.id}`,
+            linkUrl: `/delivery/${milestone.projectId}/${milestone.id}`,
           },
-          tx
+          tx,
         );
       }
 
@@ -331,9 +459,9 @@ export class MilestonesService {
           action: ActivityAction.EVIDENCE_SUBMITTED,
           entityType: 'MILESTONE',
           entityId: milestoneId,
-          details: { title: milestone.title, evidenceCount: milestone.evidence.length },
+          details: { revisionId: revision.id, evidenceCount: milestone.evidence.length },
         },
-        tx
+        tx,
       );
 
       return updated;
@@ -348,62 +476,84 @@ export class MilestonesService {
     actorId: string,
     milestoneId: string,
     input: ReviewMilestoneInput,
-    actorRole?: Role
-  ): Promise<{ milestone: Milestone; approval: any }> {
+    actorRole: Role,
+  ): Promise<{ milestone: Milestone; approval: MilestoneApproval }> {
     if (actorRole === Role.FREELANCER) {
       throw new ForbiddenError(
         'Developers cannot approve or reject milestone deliverables. An authorized client reviewer is required.',
         undefined,
-        'CLIENT_REVIEWER_REQUIRED'
+        'CLIENT_REVIEWER_REQUIRED',
       );
     }
 
-    const milestone = await prisma.milestone.findUnique({
-      where: { id: milestoneId },
-      include: {
-        project: true,
-      },
-    });
+    return prisma.$transaction(async (tx) => {
+      await lockMilestone(tx, milestoneId);
+      const milestone = await tx.milestone.findUnique({
+        where: { id: milestoneId },
+        include: {
+          project: true,
+          revisions: {
+            orderBy: { number: 'desc' },
+            take: 1,
+            select: { id: true, clientId: true, submittedById: true },
+          },
+        },
+      });
 
-    if (!milestone) {
-      throw new NotFoundError(`Milestone with ID ${milestoneId} not found`);
-    }
+      if (!milestone) {
+        throw new NotFoundError(`Milestone with ID ${milestoneId} not found`);
+      }
 
-    if (milestone.status !== MilestoneStatus.EVIDENCE_SUBMITTED) {
-      throw new BadRequestError(`Milestone cannot be reviewed in status '${milestone.status}'. It must be in 'EVIDENCE_SUBMITTED' status.`);
-    }
+      if (milestone.status !== MilestoneStatus.EVIDENCE_SUBMITTED) {
+        throw new ConflictError('This delivery has already changed. Reload to see the latest decision.');
+      }
 
-    // STRICT ANTI-SELF-APPROVAL ENFORCEMENT
-    // A user cannot approve their own submission under any circumstances
-    if (actorId === milestone.submittedById) {
-      throw new ForbiddenError(
-        'Separation of duties violation: You cannot approve or review a milestone that you submitted yourself',
-        undefined,
-        'SELF_APPROVAL_PROHIBITED'
-      );
-    }
+      // STRICT ANTI-SELF-APPROVAL ENFORCEMENT
+      // A user cannot approve their own submission under any circumstances
+      if (actorId === milestone.submittedById) {
+        throw new ForbiddenError(
+          'Separation of duties violation: You cannot approve or review a milestone that you submitted yourself',
+          undefined,
+          'SELF_APPROVAL_PROHIBITED',
+        );
+      }
 
-    if (actorId === milestone.assignedDeveloperId) {
-      throw new ForbiddenError(
-        'Separation of duties violation: Assigned developer cannot approve their own milestone',
-        undefined,
-        'SELF_APPROVAL_PROHIBITED'
-      );
-    }
+      if (actorId === milestone.assignedDeveloperId) {
+        throw new ForbiddenError(
+          'Separation of duties violation: Assigned developer cannot approve their own milestone',
+          undefined,
+          'SELF_APPROVAL_PROHIBITED',
+        );
+      }
 
-    if (milestone.project.leadDeveloperId && actorId === milestone.project.leadDeveloperId) {
-      throw new ForbiddenError(
-        'Separation of duties violation: Project lead developer cannot approve project milestones',
-        undefined,
-        'SELF_APPROVAL_PROHIBITED'
-      );
-    }
+      if (milestone.project.leadDeveloperId && actorId === milestone.project.leadDeveloperId) {
+        throw new ForbiddenError(
+          'Separation of duties violation: Project lead developer cannot approve project milestones',
+          undefined,
+          'SELF_APPROVAL_PROHIBITED',
+        );
+      }
 
-    return await prisma.$transaction(async (tx) => {
-      // Create approval record
+      const current = milestone.revisions[0];
+      if (
+        actorRole !== Role.CLIENT ||
+        milestone.project.isArchived ||
+        milestone.project.clientId !== actorId
+      ) {
+        throw new ForbiddenError('Only the project client can decide.');
+      }
+      if (
+        !current ||
+        current.id !== input.revisionId ||
+        current.clientId !== actorId ||
+        current.submittedById === actorId
+      ) {
+        throw new ConflictError('This revision is no longer current. Reload before reviewing.');
+      }
       const approval = await tx.milestoneApproval.create({
         data: {
           milestoneId,
+          revisionId: current.id,
           approvedById: actorId,
           decision: input.decision,
           feedback: input.feedback,
@@ -426,10 +576,12 @@ export class MilestonesService {
 
       // Notify submitter and assigned developer
       const targetUserIds = [milestone.submittedById, milestone.assignedDeveloperId].filter(
-        (id): id is string => Boolean(id) && id !== actorId
+        (id): id is string => Boolean(id) && id !== actorId,
       );
 
-      const notifType = isApproved ? NotificationType.MILESTONE_APPROVED : NotificationType.MILESTONE_REJECTED;
+      const notifType = isApproved
+        ? NotificationType.MILESTONE_APPROVED
+        : NotificationType.MILESTONE_REJECTED;
       const notifTitle = isApproved ? 'Milestone Approved' : 'Milestone Changes Requested';
       const notifMsg = isApproved
         ? `Milestone "${milestone.title}" has been approved!`
@@ -441,9 +593,9 @@ export class MilestonesService {
           type: notifType,
           title: notifTitle,
           message: notifMsg,
-          linkUrl: `/projects/${milestone.projectId}/milestones/${milestone.id}`,
+          linkUrl: `/delivery/${milestone.projectId}/${milestone.id}`,
         },
-        tx
+        tx,
       );
 
       await activityService.logActivity(
@@ -453,9 +605,9 @@ export class MilestonesService {
           action: isApproved ? ActivityAction.MILESTONE_APPROVED : ActivityAction.MILESTONE_REJECTED,
           entityType: 'MILESTONE',
           entityId: milestoneId,
-          details: { decision: input.decision, feedback: input.feedback },
+          details: { decision: input.decision, revisionId: current.id },
         },
-        tx
+        tx,
       );
 
       return {
@@ -467,4 +619,3 @@ export class MilestonesService {
 }
 
 export const milestonesService = new MilestonesService();
-

@@ -280,7 +280,7 @@ export const devFlowApi = {
    * Create a new milestone (disabled in Guest Mode)
    */
   async createMilestone(
-    milestoneData: Omit<Milestone, 'id' | 'commitsCount'>
+    milestoneData: { projectId: string; title: string; description: string; orderIndex: number; paymentAmount: number; currency: string; dueDate: string; requirements: string[] }
   ): Promise<{ data: Milestone; isMock: boolean }> {
     const { isGuest } = getSessionContext();
     if (isGuest) {

@@ -18,7 +18,9 @@ vi.mock('../src/config/database', () => {
       findUnique: vi.fn(),
       findFirst: vi.fn(),
     },
+    $queryRaw: vi.fn(),
     project: {
+      updateMany: vi.fn(),
       findUnique: vi.fn(),
       update: vi.fn(),
     },

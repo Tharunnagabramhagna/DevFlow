@@ -216,6 +216,8 @@ model User {
   clientProjects           Project[]                 @relation("ProjectClient")
   developerProjects        Project[]                 @relation("ProjectLeadDeveloper")
   memberships              ProjectMember[]
+  deliveredRevisions MilestoneRevision[] @relation("RevisionDeveloper")
+  receivedRevisions MilestoneRevision[] @relation("RevisionClient")
   assignedMilestones       Milestone[]               @relation("AssignedDeveloper")
   submittedMilestones      Milestone[]               @relation("SubmittedBy")
   approvals                MilestoneApproval[]
@@ -434,6 +436,7 @@ model Milestone {
   project            Project             @relation(fields: [projectId], references: [id], onDelete: Restrict)
   assignedDeveloper  User?               @relation("AssignedDeveloper", fields: [assignedDeveloperId], references: [id], onDelete: SetNull)
   submittedBy        User?               @relation("SubmittedBy", fields: [submittedById], references: [id], onDelete: SetNull)
+  revisions          MilestoneRevision[]
   approvals          MilestoneApproval[]
   evidence           Evidence[]
   verificationResult VerificationResult?
@@ -445,7 +448,37 @@ model Milestone {
   @@map("milestones")
 }
 
+model MilestoneRevision {
+  id            String   @id @default(uuid())
+  milestoneId   String
+  number        Int
+  submittedAt   DateTime @default(now())
+  submittedById String
+  developerName String
+  clientId      String
+  clientName    String
+  projectTitle  String
+  title         String
+  requirements  String[]
+  paymentAmount Decimal  @db.Decimal(12, 2)
+  currency      String   @db.VarChar(3)
+  evidence      Json
+
+  milestone Milestone @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
+  submitter User @relation("RevisionDeveloper", fields: [submittedById], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  client User @relation("RevisionClient", fields: [clientId], references: [id], onDelete: Restrict, onUpdate: NoAction)
+  approval  MilestoneApproval?
+
+  @@unique([milestoneId, number])
+  @@unique([milestoneId, id])
+  @@map("milestone_revisions")
+}
+
 model MilestoneApproval {
+  // Null only on pre-revision history. Never qualifies for a preview.
+  revisionId String?
+  revision   MilestoneRevision? @relation(fields: [milestoneId, revisionId], references: [milestoneId, id], onDelete: Restrict)
+  @@unique([milestoneId, revisionId])
   id           String   @id @default(uuid())
   milestoneId  String
   approvedById String

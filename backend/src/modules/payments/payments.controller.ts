@@ -1,13 +1,14 @@
 import { Request, Response, NextFunction } from 'express';
 import { assertVerifiedUser } from '../../middleware/auth';
+import { ForbiddenError } from '../../utils/errors';
 import { paymentsService } from './payments.service';
 
 export class PaymentsController {
   async createInvoice(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const user = assertVerifiedUser(req);
-      const payment = await paymentsService.createInvoice(user.id, req.body, user.role);
-      res.status(201).json(payment);
+      if (user.role === 'FREELANCER') throw new ForbiddenError('Only a client or owner may manage invoices.');
+      throw new ForbiddenError('Invoice dispatch is disabled. Use the internal preview.', undefined, 'DISPATCH_DISABLED');
     } catch (err) {
       next(err);
     }

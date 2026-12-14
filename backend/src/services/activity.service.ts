@@ -33,7 +33,7 @@ export class ActivityService {
       });
     } catch (err) {
       // Activity logging should not fail critical business transactions if called standalone
-      logger.error('Failed to write activity log', { params, error: err });
+      logger.error('Failed to write activity log', { action: params.action });
       if (tx) {
         throw err;
       }

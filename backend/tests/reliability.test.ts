@@ -189,12 +189,12 @@ describe('Phase 7: System Reliability & Fault Tolerance Suite', () => {
   });
 
   describe('AI Orchestrator Resilience & Dynamic Fallback', () => {
-    it('transparently recovers from primary AI provider failure using configured secondary fallback', async () => {
+    it('reports unavailable on repeated failure without a passing fallback', async () => {
       const failingPrimary = {
         name: 'failing-primary',
         generateStructured: vi
           .fn()
-          .mockRejectedValueOnce(new Error('503 Service Unavailable: Gemini overloaded')),
+          .mockRejectedValue(new Error('503 Service Unavailable: Gemini overloaded')),
       };
 
       const healthyFallback = {
@@ -223,13 +223,9 @@ describe('Phase 7: System Reliability & Fault Tolerance Suite', () => {
       (aiOrchestrator as any).primaryProvider = failingPrimary;
       (aiOrchestrator as any).fallbackProvider = healthyFallback;
 
-      const result = await aiOrchestrator.executeWithRetry(agent, { sample: 'data' }, 2);
-
-      expect(result).toBeDefined();
-      expect(result.data.analysisResult).toBe('fallback_success');
-      expect(result.data.score).toBe(92);
-      expect(failingPrimary.generateStructured).toHaveBeenCalledTimes(1);
-      expect(healthyFallback.generateStructured).toHaveBeenCalledTimes(1);
+      await expect(aiOrchestrator.executeWithRetry(agent, {}, 1)).rejects.toThrow('503');
+      expect(failingPrimary.generateStructured).toHaveBeenCalledTimes(2);
+      expect(healthyFallback.generateStructured).not.toHaveBeenCalled();
     });
   });
 });

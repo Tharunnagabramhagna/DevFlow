@@ -1,3 +1,76 @@
+# DevFlow | Delivery review
+
+Clients define milestones. Developers submit evidence. The client decides on a specific revision. The last step in this release is an internal **Not sent** invoice preview.
+
+## Run locally
+
+Use Node.js 22, npm and a fresh local PostgreSQL 17 database. Run commands from the repository root. The backend has its own lockfile.
+
+```sh
+npm ci --include=optional
+npm ci --prefix backend
+```
+
+Create an untracked root `.env`. Replace the database placeholders with your local credentials and database name. Generate a random JWT secret with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Keep it private. Existing shell and backend environment settings take precedence, so check that both the API and Prisma point to your disposable database before migrating.
+
+```dotenv
+NODE_ENV=development
+DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/devflow_local
+JWT_SECRET=REPLACE_WITH_RANDOM_HEX
+CLIENT_URL=http://localhost:3000
+PORT=3001
+AI_PROVIDER=disabled
+```
+
+Leave `VITE_API_BASE_URL`, `VITE_BACKEND_URL` and external integration credentials unset. Start PostgreSQL before running these commands. No seed data or provider keys are needed.
+
+```sh
+npm run db:generate
+npm run db:migrate:deploy
+npm run dev:all
+```
+
+Open [DevFlow](http://localhost:3000). Vite proxies `/api` to Express on port 3001.
+
+## Demo in two sessions
+
+1. Register a client in one browser profile and a developer in a separate profile or private window. Keep both signed in.
+2. As the client, create a project, select the currency and invite the developer by their registered email. As the developer, refresh Projects and choose **Join project**. The invitation appears in the app.
+3. Refresh the client's project. Create two similarly named milestones with real amounts and one acceptance criterion per line. Open the intended milestone in both sessions.
+4. As the developer, save a delivery note, refresh to confirm it persisted and submit revision 1. As the client, refresh, read the criteria beside the evidence and request changes with feedback of at least five characters.
+5. Refresh as the developer, read the feedback, save another note and submit revision 2. As the client, refresh and compare revisions. Return to the current delivery and approve revision 2. A stale tab must reload before a new decision.
+6. Open **Preview invoice** and check the approved revision, client, currency and amount. Refreshing the preview reads the same approval. It creates no payment and sends nothing.
+
+Submission freezes the evidence records, criteria, names, amount and currency. External links remain references. PostgreSQL protects the snapshots and their decisions. Earlier approvals without a revision stay unverified and cannot unlock a preview. Only the project client can decide. Optional note summaries use an already available on-device model on request. If unavailable, review the original note manually. Remote delivery analysis and invoice dispatch are disabled.
+
+## Verify a release
+
+Use a separate, disposable database named `devflow_test` on `127.0.0.1` or `localhost`. Export **both** `DATABASE_URL` and `TEST_DATABASE_URL` in your shell with the same local PostgreSQL URL ending in `/devflow_test` and no query string. Stop the dev servers. The browser test starts its own server on port 5179 and adds fresh accounts and delivery records on every run.
+
+```sh
+npm run db:generate
+npm run db:migrate:deploy
+npm run typecheck
+npm test --prefix backend
+npm run build --prefix backend
+npm run build
+npx playwright install chromium
+npm run test:delivery
+```
+
+For installed Chrome, skip the Chromium install and set `BROWSER_CHANNEL=chrome` in the shell. The [browser test](tests/e2e/delivery.cjs) uses two isolated sessions, blocks off-site browser requests, and counts backend fetch attempts and Prisma payment writes. It simulates model availability and a failed load. Screenshots go to `output/playwright/`. The [CI workflow](.github/workflows/delivery.yml) uses a fresh PostgreSQL service.
+
+## Before enabling payments
+
+Keep dispatch disabled pending sandbox reconciliation of partial captures and outstanding balances, settlement retries, refunds and exactly-once fee reversals, payouts and totals grouped by currency. Versioned agreements and verifiable delivery receipts follow that work.
+
+---
+
+<details>
+<summary>Historical project overview and buildathon notes</summary>
+
+The original material below describes earlier plans and prototypes. Use the setup, release scope and verification steps above for the current workspace.
+
 <div align="center">
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F172A,50:6366F1,100:06B6D4&height=250&section=header&text=DevFlow&fontSize=75&fontColor=ffffff&animation=fadeIn&fontAlignY=35&desc=From%20Code%20to%20Cash&descAlignY=58&descSize=25" width="100%"/>
@@ -1108,3 +1181,5 @@ Production use involving financial transactions requires appropriate security va
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F172A,50:6366F1,100:06B6D4&height=130&section=footer" width="100%"/>
 
 </div>
+
+</details>

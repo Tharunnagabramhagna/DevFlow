@@ -30,7 +30,7 @@ export class NotificationService {
         },
       });
     } catch (err) {
-      logger.error('Failed to create in-app notification', { params, error: err });
+      logger.error('Failed to create in-app notification', { type: params.type });
       if (tx) {
         throw err;
       }
@@ -60,7 +60,7 @@ export class NotificationService {
         })),
       });
     } catch (err) {
-      logger.error('Failed to create batch in-app notifications', { userIds: uniqueUserIds, error: err });
+      logger.error('Failed to create batch in-app notifications', { type: params.type });
       if (tx) {
         throw err;
       }

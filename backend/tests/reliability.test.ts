@@ -77,6 +77,7 @@ describe('Phase 7: System Reliability & Fault Tolerance Suite', () => {
       (prisma.payment.findUnique as any).mockResolvedValue({
         id: paymentId,
         snapshotCurrency: 'USD',
+        snapshotAmount: new Prisma.Decimal('1000.00'),
         captures: [
           {
             id: captureId,

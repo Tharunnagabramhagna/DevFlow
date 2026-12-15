@@ -104,6 +104,7 @@ async function checkPublicPages(browser) {
   await page.route('**/*', (r) => r.request().url().startsWith(origin + '/') ? r.continue() : r.abort());
   const button = (name) => page.getByRole('button', { name, exact: true });
   for (const route of ['/', '/get-started', '/signup/developer', '/login/client']) {
+    await page.goto('about:blank');
     await page.goto(origin + '/#' + route);
     await page.waitForLoadState('networkidle');
     await page.locator('h1').first().waitFor();

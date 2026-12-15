@@ -2,9 +2,39 @@
 const assert = require('node:assert/strict');
 const out = 'output/playwright/';
 const common = ['/overview', '/repository-projects', '/analytics', '/integrations', '/notifications', '/settings'];
-const aliases = ['/projects', '/milestones', '/evidence', '/agents', '/verification', '/invoices', '/payments'];
-const clientRoutes = ['/find-developers', '/talent-pipeline', '/analytics/financial'];
-const developerRoutes = ['/career-profile', '/opportunities', '/my-applications', '/analytics/development'];
+const aliases = ['/projects', '/milestones', '/evidence', '/agents', '/verification', '/milestone-verification', '/invoices', '/payments'];
+const clientRoutes = ['/evidence/review', '/invoices/review', '/find-developers', '/talent-pipeline', '/analytics/financial'];
+const developerRoutes = ['/evidence/submit', '/invoices/earnings', '/payments/payouts', '/career-profile', '/opportunities', '/my-applications', '/analytics/development'];
+// Signed-in aliases intentionally open the delivery index. Guest views retain the sample tools.
+function expectedHeading(role, route) {
+  const guest = role.includes('guest');
+  const client = role.startsWith('client');
+  if (route.startsWith('/evidence')) return guest ? (client ? 'Evidence Review' : 'Evidence Submission') : 'Projects';
+  if (route.startsWith('/payments')) return guest ? (client ? 'Payment Activity & Settlements' : 'Payments & Payouts') : 'Projects';
+  if (route.startsWith('/invoices')) return guest ? (client ? 'Invoices' : 'Invoices & Earnings') : 'Projects';
+  if (route.startsWith('/analytics')) return client ? 'Financial Analytics' : 'Development Analytics';
+  if (!guest && aliases.includes(route)) return 'Projects';
+  const projects = client ? 'My Projects' : 'Projects';
+  return {
+    '/dashboard': guest ? 'Dashboard' : 'Projects',
+    '/overview': 'Dashboard',
+    '/projects': projects,
+    '/repository-projects': projects,
+    '/integrations': client ? 'Integrations & Merchant Services' : 'Integrations & Webhooks',
+    '/notifications': 'Notifications',
+    '/settings': 'Settings',
+    '/milestones': 'Milestones',
+    '/agents': 'AI Verification Agents',
+    '/verification': 'Milestone Verification',
+    '/milestone-verification': 'Milestone Verification',
+    '/find-developers': 'Find Developers',
+    '/talent-pipeline': 'Applications & Talent Pipeline',
+    '/career-profile': 'Career Profile & Resume Studio',
+    '/opportunities': 'Find Opportunities',
+    '/my-applications': 'My Applications',
+  }[route];
+}
+
 module.exports = async function checkWorkspace(client, dev, browser, origin) {
   const clientPage = await client.context().newPage(), developerPage = await dev.context().newPage();
   const review = client.url().replace(/\/preview$/, '');
@@ -52,9 +82,13 @@ module.exports = async function checkWorkspace(client, dev, browser, origin) {
   async function check(role, page, routes) {
     for (const route of routes) {
       try {
-        await screen(page, route);
+        // Wait for the target screen, including when React is still loading a lazy route.
+        const heading = expectedHeading(role, route);
+        assert(heading);
+        await page.goto(origin + '/#' + route);
+        await page.getByRole('heading', { name: heading, exact: true, level: 1 }).first().waitFor({ timeout: 8500 });
         assert.equal(new URL(page.url()).hash, '#' + route);
-        visited.push([role, route]);
+        visited.push([role, route, heading]);
       }
       catch (error) {
         failures.push([role, route, error.message.split('\n')[0]]);
@@ -78,10 +112,11 @@ module.exports = async function checkWorkspace(client, dev, browser, origin) {
   await Promise.all([
     check('client', clientPage, ['/dashboard', ...common, ...clientRoutes, ...aliases]),
     check('developer', developerPage, ['/dashboard', ...common, ...developerRoutes, ...aliases]),
-    check('client guest', guestClient, ['/dashboard', ...aliases, '/settings', '/notifications', '/integrations', ...clientRoutes]),
-    check('developer guest', guestDeveloper, ['/dashboard', ...aliases, '/settings', '/notifications', '/integrations', ...developerRoutes]),
+    check('client guest', guestClient, ['/dashboard', ...aliases, ...common, ...clientRoutes]),
+    check('developer guest', guestDeveloper, ['/dashboard', ...aliases, ...common, ...developerRoutes]),
   ]);
   const counts = visited.reduce((acc, [role]) => ({ ...acc, [role]: (acc[role] || 0) + 1 }), {});
+  require('node:fs').writeFileSync(out + 'routes.json', JSON.stringify(visited, null, 2));
   console.log('ROLE ROUTES', JSON.stringify(counts));
   console.log('ROUTE ERRORS', JSON.stringify(failures));
   async function action(name, fn) {
@@ -236,6 +271,7 @@ module.exports = async function checkWorkspace(client, dev, browser, origin) {
     await clientPage.getByRole('link', { name: 'Skip to content' }).press('Enter', { timeout: 3000 });
     assert(await clientPage.locator('#workspace-main').evaluate(e => document.activeElement === e));
   });
+  require('node:fs').writeFileSync(out + 'actions.json', JSON.stringify(outcomes, null, 2));
   console.log('ACTIONS', JSON.stringify(outcomes));
   assert.deepEqual(failures, []);
   assert.deepEqual(outcomes.filter(row => row[1] !== 'PASS'), []);

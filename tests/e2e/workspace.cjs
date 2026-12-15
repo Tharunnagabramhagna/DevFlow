@@ -1,7 +1,7 @@
 // Optional, local cross-role checks run inside the two-account test.
 const assert = require('node:assert/strict');
 const out = 'output/playwright/';
-const common = ['/overview', '/repository-projects', '/analytics', '/integrations', '/notifications', '/settings'];
+const common = ['/overview', '/repository-projects', '/analytics', '/integrations', '/ai-chat', '/notifications', '/settings'];
 const aliases = ['/projects', '/milestones', '/evidence', '/agents', '/verification', '/milestone-verification', '/invoices', '/payments'];
 const clientRoutes = ['/evidence/review', '/invoices/review', '/find-developers', '/talent-pipeline', '/analytics/financial'];
 const developerRoutes = ['/evidence/submit', '/invoices/earnings', '/payments/payouts', '/career-profile', '/opportunities', '/my-applications', '/analytics/development'];
@@ -20,7 +20,8 @@ function expectedHeading(role, route) {
     '/overview': 'Dashboard',
     '/projects': projects,
     '/repository-projects': projects,
-    '/integrations': client ? 'Integrations & Merchant Services' : 'Integrations & Webhooks',
+    '/integrations': 'Integrations',
+    '/ai-chat': 'AI Chat',
     '/notifications': 'Notifications',
     '/settings': 'Settings',
     '/milestones': 'Milestones',
@@ -178,7 +179,7 @@ module.exports = async function checkWorkspace(client, dev, browser, origin) {
   });
   await action('GitHub integration entry', async () => {
     await screen(developerPage, '/integrations');
-    assert(await developerPage.getByText(/GitHub/i).first().isVisible());
+    await developerPage.getByText(/GitHub/i).first().waitFor({ timeout: 5000 });
   });
   await action('desktop utility navigation using keyboard', async () => {
     await screen(clientPage, '/overview');

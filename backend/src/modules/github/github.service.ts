@@ -12,6 +12,7 @@ import {
 } from '../../utils/errors';
 import { VerifiedAccountUser } from '../../middleware/auth';
 import logger from '../../utils/logger';
+import { hasGitHubRepoScope } from '../auth/auth.service';
 
 export interface GitHubAppInstallationInfo {
   id: string;
@@ -187,10 +188,34 @@ export class GitHubService {
   }> {
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, githubId: true, githubAccessToken: true, githubUsername: true },
+      select: {
+        id: true,
+        githubId: true,
+        githubAccessToken: true,
+        githubUsername: true,
+        githubScopes: true,
+        githubConnectedAt: true,
+      },
     });
 
-    if (!user?.githubId || !user?.githubAccessToken) {
+    const scopes = (user as { githubScopes?: string | null } | null)?.githubScopes;
+    if (scopes === 'REVOKED') {
+      throw new UnauthorizedError(
+        'GitHub authorization expired or was revoked. Please reconnect GitHub.',
+        undefined,
+        'GITHUB_REAUTH_REQUIRED'
+      );
+    }
+
+    if (user?.githubId && !user?.githubAccessToken && user?.githubConnectedAt && !hasGitHubRepoScope(scopes)) {
+      throw new ForbiddenError(
+        'Your GitHub identity is authorized with read-only user scope. Install the GitHub App for selected-repository access, or explicitly grant OAuth repository scope to use legacy OAuth repo endpoints.',
+        undefined,
+        'GITHUB_REPO_SCOPE_REQUIRED'
+      );
+    }
+
+    if (!user?.githubId || !user?.githubAccessToken || !hasGitHubRepoScope(scopes)) {
       throw new BadRequestError(
         'GitHub account is not connected. Connect your GitHub account first.',
         undefined,
@@ -222,6 +247,7 @@ export class GitHubService {
           githubId: true,
           githubAccessToken: true,
           githubUsername: true,
+          githubScopes: true,
           githubConnectedAt: true,
           avatarUrl: true,
         },
@@ -250,24 +276,57 @@ export class GitHubService {
         }
       : null;
 
-    if (!user?.githubId || !user?.githubAccessToken) {
+    const storedScopes = (user as { githubScopes?: string | null } | null)?.githubScopes;
+    const hasRepoAuth = Boolean(
+      user?.githubId && user?.githubAccessToken && hasGitHubRepoScope(storedScopes)
+    );
+
+    if (!hasRepoAuth) {
+      const revoked = storedScopes === 'REVOKED';
+      const identityLinked = Boolean(user?.githubId && user?.githubConnectedAt && !revoked);
+      const identityScopes = storedScopes
+        ? storedScopes.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
+        : [];
       if (appInstalled && activeAppInstallation) {
         return {
           oauthConfigured,
           webhookConfigured,
           connected: true,
-          reauthRequired: false,
+          reauthRequired: revoked,
           username: user?.githubUsername || activeAppInstallation.accountLogin,
           githubId: user?.githubId || activeAppInstallation.accountId.toString(),
           avatarUrl: user?.avatarUrl || null,
-          connectedAt: activeAppInstallation.createdAt.toISOString(),
-          scopes: ['read:user', 'repo'],
+          connectedAt: user?.githubConnectedAt?.toISOString() ?? activeAppInstallation.createdAt.toISOString(),
+          scopes: identityLinked ? identityScopes : ['read:user', 'repo'],
           hasRepoScope: true,
           githubApiReachable: true,
           appInstalled: true,
           appInstallation,
           authorizedRepoCount,
-          message: 'GitHub App installed with authorized repository access.',
+          message: revoked
+            ? 'Personal GitHub authorization expired or was revoked; GitHub App installation remains active.'
+            : 'GitHub App installed with authorized repository access.',
+        };
+      }
+
+      if (identityLinked && user) {
+        return {
+          oauthConfigured,
+          webhookConfigured,
+          connected: true,
+          reauthRequired: false,
+          username: user.githubUsername ?? null,
+          githubId: user.githubId ?? null,
+          avatarUrl: user.avatarUrl ?? null,
+          connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+          scopes: identityScopes.length ? identityScopes : ['read:user', 'user:email'],
+          hasRepoScope: false,
+          githubApiReachable: true,
+          appInstalled: false,
+          appInstallation: null,
+          authorizedRepoCount: 0,
+          message:
+            'GitHub identity authorized with read-only user scope (no broad OAuth repository access granted).',
         };
       }
 
@@ -275,7 +334,7 @@ export class GitHubService {
         oauthConfigured,
         webhookConfigured,
         connected: false,
-        reauthRequired: false,
+        reauthRequired: revoked,
         username: user?.githubUsername ?? null,
         githubId: user?.githubId ?? null,
         avatarUrl: null,
@@ -286,25 +345,28 @@ export class GitHubService {
         appInstalled: false,
         appInstallation: null,
         authorizedRepoCount: 0,
-        message: oauthConfigured
-          ? 'No GitHub account is connected yet.'
-          : 'GitHub OAuth is not configured on this server (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET missing).',
+        message: revoked
+          ? 'GitHub authorization expired or was revoked. Reconnect GitHub to continue.'
+          : oauthConfigured
+            ? 'No GitHub account is connected yet.'
+            : 'GitHub OAuth is not configured on this server (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET missing).',
       };
     }
 
+    const verifiedUser = user!;
     let token: string;
     try {
-      token = decryptSecret(user.githubAccessToken);
+      token = decryptSecret(verifiedUser.githubAccessToken!);
     } catch {
       return {
         oauthConfigured,
         webhookConfigured,
         connected: false,
         reauthRequired: true,
-        username: user.githubUsername ?? null,
-        githubId: user.githubId,
+        username: verifiedUser.githubUsername ?? null,
+        githubId: verifiedUser.githubId,
         avatarUrl: null,
-        connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+        connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
         scopes: [],
         hasRepoScope: false,
         githubApiReachable: true,
@@ -328,10 +390,10 @@ export class GitHubService {
           webhookConfigured,
           connected: false,
           reauthRequired: true,
-          username: user.githubUsername ?? null,
-          githubId: user.githubId,
+          username: verifiedUser.githubUsername ?? null,
+          githubId: verifiedUser.githubId,
           avatarUrl: null,
-          connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+          connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
           scopes: [],
           hasRepoScope: false,
           githubApiReachable: true,
@@ -348,10 +410,10 @@ export class GitHubService {
           webhookConfigured,
           connected: true,
           reauthRequired: false,
-          username: user.githubUsername ?? null,
-          githubId: user.githubId,
-          avatarUrl: user.avatarUrl ?? null,
-          connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+          username: verifiedUser.githubUsername ?? null,
+          githubId: verifiedUser.githubId,
+          avatarUrl: verifiedUser.avatarUrl ?? null,
+          connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
           scopes: result.scopes,
           hasRepoScope: result.scopes.includes('repo') || result.scopes.includes('public_repo'),
           githubApiReachable: false,
@@ -365,9 +427,9 @@ export class GitHubService {
       }
 
       const liveLogin = result.data.login;
-      if (liveLogin && liveLogin !== user.githubUsername) {
+      if (liveLogin && liveLogin !== verifiedUser.githubUsername) {
         await prisma.user.update({
-          where: { id: user.id },
+          where: { id: verifiedUser.id },
           data: { githubUsername: liveLogin },
         });
       }
@@ -380,10 +442,10 @@ export class GitHubService {
         webhookConfigured,
         connected: true,
         reauthRequired: false,
-        username: liveLogin || user.githubUsername || null,
-        githubId: user.githubId,
-        avatarUrl: result.data.avatar_url || user.avatarUrl || null,
-        connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+        username: liveLogin || verifiedUser.githubUsername || null,
+        githubId: verifiedUser.githubId,
+        avatarUrl: result.data.avatar_url || verifiedUser.avatarUrl || null,
+        connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
         scopes: result.scopes,
         hasRepoScope,
         githubApiReachable: true,
@@ -407,10 +469,10 @@ export class GitHubService {
         webhookConfigured,
         connected: true,
         reauthRequired: false,
-        username: user.githubUsername ?? null,
-        githubId: user.githubId,
-        avatarUrl: user.avatarUrl ?? null,
-        connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+        username: verifiedUser.githubUsername ?? null,
+        githubId: verifiedUser.githubId,
+        avatarUrl: verifiedUser.avatarUrl ?? null,
+        connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
         scopes: [],
         hasRepoScope: false,
         githubApiReachable: false,
@@ -436,6 +498,7 @@ export class GitHubService {
       data: {
         githubAccessToken: null,
         githubUsername: null,
+        githubScopes: null,
         githubConnectedAt: null,
         // Keep githubId when user has no passwordHash so GitHub sign-in recovery still works
         ...(user.passwordHash ? { githubId: null } : {}),
@@ -472,6 +535,14 @@ export class GitHubService {
     >(url, token);
 
     if (res.status === 401) {
+      if (typeof prisma.user?.update === 'function') {
+        await prisma.user
+          .update({
+            where: { id: userId },
+            data: { githubAccessToken: null, githubScopes: 'REVOKED' },
+          })
+          .catch(() => {});
+      }
       throw new UnauthorizedError(
         'GitHub authorization expired or was revoked. Please reconnect GitHub.',
         undefined,
@@ -574,13 +645,18 @@ export class GitHubService {
     );
 
     const users = await prisma.user.findMany({
-      where: { id: { in: candidateIds } },
-      select: { id: true, githubAccessToken: true },
+      where: {
+        id: { in: candidateIds },
+        githubAccessToken: { not: null },
+      },
+      select: { id: true, githubAccessToken: true, githubScopes: true },
     });
 
     for (const candidateId of candidateIds) {
-      const record = users.find((u) => u.id === candidateId);
-      if (record?.githubAccessToken) {
+      const record = users.find((u) => u.id === candidateId) as
+        | { id: string; githubAccessToken: string | null; githubScopes?: string | null }
+        | undefined;
+      if (record?.githubAccessToken && hasGitHubRepoScope(record.githubScopes)) {
         try {
           return decryptSecret(record.githubAccessToken);
         } catch {

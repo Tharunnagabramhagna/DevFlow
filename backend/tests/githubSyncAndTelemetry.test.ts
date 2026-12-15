@@ -203,7 +203,7 @@ describe('Phase 7: GitHub Onboarding, Repo Sync, Webhooks & Real Telemetry Suite
       expect(res.body.reauthRequired).toBe(true);
     });
 
-    it('POST /api/github/oauth/connect rejects CLIENT and GUEST, but returns PKCE repo-scoped URL for DEVELOPER', async () => {
+    it('POST /api/github/oauth/connect rejects CLIENT and GUEST, defaults DEVELOPER to identity scopes, and requires explicit scopeMode=repo for repo scope', async () => {
       const clientRes = await request(app)
         .post('/api/github/oauth/connect')
         .set('Authorization', `Bearer ${clientToken}`)
@@ -217,16 +217,26 @@ describe('Phase 7: GitHub Onboarding, Repo Sync, Webhooks & Real Telemetry Suite
       expect(guestRes.status).toBe(403);
 
       (prisma.oAuthState.create as any).mockResolvedValue({ id: 'oauth-state-connect-1' });
-      const devRes = await request(app)
+      const devIdentityRes = await request(app)
         .post('/api/github/oauth/connect')
         .set('Authorization', `Bearer ${devToken}`)
         .send({ returnPath: '/integrations' });
 
-      expect(devRes.status).toBe(200);
-      expect(devRes.body.authorizeUrl).toContain('https://github.com/login/oauth/authorize');
-      expect(devRes.body.authorizeUrl).toContain('repo');
-      expect(devRes.body.authorizeUrl).toContain('code_challenge=');
-      const setCookie = devRes.headers['set-cookie'] as string[];
+      expect(devIdentityRes.status).toBe(200);
+      const identityUrl = new URL(devIdentityRes.body.authorizeUrl);
+      expect(identityUrl.origin).toBe('https://github.com');
+      expect(identityUrl.searchParams.get('scope')).toBe('read:user user:email');
+      expect(identityUrl.searchParams.get('code_challenge')).toBeTruthy();
+
+      const devRepoRes = await request(app)
+        .post('/api/github/oauth/connect')
+        .set('Authorization', `Bearer ${devToken}`)
+        .send({ returnPath: '/integrations', scopeMode: 'repo' });
+
+      expect(devRepoRes.status).toBe(200);
+      const repoUrl = new URL(devRepoRes.body.authorizeUrl);
+      expect(repoUrl.searchParams.get('scope')).toBe('read:user user:email repo');
+      const setCookie = devRepoRes.headers['set-cookie'] as string[];
       expect(setCookie.some((c) => c.includes('devflow_oauth_state='))).toBe(true);
     });
 

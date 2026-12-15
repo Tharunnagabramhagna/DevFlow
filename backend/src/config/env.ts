@@ -164,7 +164,7 @@ export const CombinedEnvSchema = z.object({
     emptyToUndefined,
     z.string().optional().default(process.env.AI_PROVIDER_API_KEY || '')
   ),
-  AI_MODEL: z.string().default('gemini-3.5-flash'),
+  AI_MODEL: z.preprocess(emptyToUndefined, z.string().trim().min(1).default('gemini-3.5-flash')),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().default(30000),
   AI_MAX_RETRIES: z.coerce.number().default(2),
 

@@ -21,6 +21,7 @@ const PaymentsPage = lazy(() => import('@/pages/PaymentsPage').then(m => ({ defa
 const PaymentActivityPage = lazy(() => import('@/pages/PaymentActivityPage').then(m => ({ default: m.PaymentActivityPage })));
 const AnalyticsPage = lazy(() => import('@/pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })));
 const IntegrationsPage = lazy(() => import('@/pages/IntegrationsPage').then(m => ({ default: m.IntegrationsPage })));
+const AiChatPage = lazy(() => import('@/pages/AiChatPage').then(m => ({ default: m.AiChatPage })));
 const NotificationsPage = lazy(() => import('@/pages/NotificationsPage').then(m => ({ default: m.NotificationsPage })));
 const SettingsPage = lazy(() => import('@/pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const CareerProfilePage = lazy(() => import('@/pages/CareerProfilePage').then(m => ({ default: m.CareerProfilePage })));
@@ -165,6 +166,7 @@ export const App: React.FC = () => {
                 />
 
                 <Route path="/integrations" element={<IntegrationsPage />} />
+                <Route path="/ai-chat" element={<AiChatPage />} />
                 <Route path="/notifications" element={<NotificationsPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
 

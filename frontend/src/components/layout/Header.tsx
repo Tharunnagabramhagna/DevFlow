@@ -80,6 +80,16 @@ const breadcrumbMap: Record<string, { title: string; subtitle: string; section: 
     subtitle: 'Track submitted proposals, consent settings, and client hiring updates',
     section: 'Marketplace',
   },
+  '/ai-chat': {
+    title: 'AI Chat',
+    subtitle: 'Read-only Gemini assistant for milestones, delivery notes, and reviews',
+    section: 'Intelligence',
+  },
+  '/integrations': {
+    title: 'Service Integrations',
+    subtitle: 'Manage GitHub authorization, PayPal previews, and Gemini AI setup',
+    section: 'Configuration',
+  },
   '/settings': {
     title: 'Platform Settings',
     subtitle: 'Configure GitHub webhooks, PayPal sandbox credentials, and team roles',
@@ -105,7 +115,7 @@ export const Header: React.FC<HeaderProps> = ({
   const workspace = useOutletContext<{ openSearch: () => void } | null>();
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, isGuest, isClient } = useAuth();
+  const { user, isGuest, isClient, logout } = useAuth();
   const headerDisplayName = isGuest
     ? isClient
       ? 'Client Guest'
@@ -430,33 +440,37 @@ export const Header: React.FC<HeaderProps> = ({
                 <div className="py-1">
                   <a
                     href="#/settings"
-                    className="flex items-center gap-2 px-3.5 py-2 text-xs text-[#25263A] hover:bg-[#F1F3FA]"
+                    className="flex items-center gap-2 px-3.5 py-2 text-xs text-[#25263A] dark:text-slate-200 hover:bg-[#F1F3FA] dark:hover:bg-white/10"
                     onClick={() => setIsProfileOpen(false)}
                   >
-                    <User className="w-3.5 h-3.5 text-[#777B91]" />
+                    <User className="w-3.5 h-3.5 text-[#777B91] dark:text-slate-400" />
                     <span>Profile & API Keys</span>
                   </a>
                   <a
                     href="https://developer.paypal.com/dashboard/"
                     target="_blank"
                     rel="noreferrer"
-                    className="flex items-center justify-between px-3.5 py-2 text-xs text-[#25263A] hover:bg-[#F1F3FA]"
+                    className="flex items-center justify-between px-3.5 py-2 text-xs text-[#25263A] dark:text-slate-200 hover:bg-[#F1F3FA] dark:hover:bg-white/10"
                   >
                     <div className="flex items-center gap-2">
-                      <Shield className="w-3.5 h-3.5 text-[#777B91]" />
+                      <Shield className="w-3.5 h-3.5 text-[#777B91] dark:text-slate-400" />
                       <span>PayPal Sandbox Portal</span>
                     </div>
-                    <ExternalLink className="w-3 h-3 text-[#9D9EAF]" />
+                    <ExternalLink className="w-3 h-3 text-[#9D9EAF] dark:text-slate-400" />
                   </a>
                 </div>
 
-                <div className="border-t border-[#E9EAF2] pt-1">
+                <div className="border-t border-[#E9EAF2] dark:border-white/10 pt-1">
                   <button
-                    onClick={() => setIsProfileOpen(false)}
-                    className="w-full flex items-center gap-2 px-3.5 py-2 text-xs text-[#C2410C] hover:bg-[#FFF7ED] text-left"
+                    type="button"
+                    onClick={() => {
+                      setIsProfileOpen(false);
+                      void logout().finally(() => navigate('/login', { replace: true }));
+                    }}
+                    className="w-full flex items-center gap-2 px-3.5 py-2 text-xs text-[#C2410C] dark:text-amber-400 hover:bg-[#FFF7ED] dark:hover:bg-amber-950/40 text-left"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>Disconnect Session</span>
+                    <span>{isGuest ? 'Exit Guest Session' : 'Sign Out'}</span>
                   </button>
                 </div>
               </div>

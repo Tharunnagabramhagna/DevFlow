@@ -766,7 +766,37 @@ export const devFlowApi = {
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.error?.message || 'Failed to sync GitHub App repository.');
   },
-  async initiateGitHubConnect(returnPath = '/dashboard'): Promise<{ authorizeUrl: string }> {
+  async reconcileGitHubAppInstallation(): Promise<{
+    repositories: GitHubRepositorySummary[];
+    reconciledRepoCount: number;
+  }> {
+    const { isGuest, token } = getSessionContext();
+    if (isGuest || !token) {
+      throw new Error('Authentication required to refresh GitHub repositories.');
+    }
+
+    const res = await fetch(`${BASE_URL}/github/app/reconcile`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      credentials: 'include',
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (res.ok) {
+      return await res.json();
+    }
+
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(err?.error?.message || 'Failed to refresh GitHub App repositories.') as Error & {
+      code?: string;
+    };
+    error.code = err?.error?.code;
+    throw error;
+  },
+  async initiateGitHubConnect(
+    returnPath = '/dashboard',
+    scopeMode: 'identity' | 'repo' = 'identity'
+  ): Promise<{ authorizeUrl: string }> {
     const { isGuest, token } = getSessionContext();
     if (isGuest || !token) {
       throw new Error('Sign in with a Developer account to connect GitHub.');
@@ -775,7 +805,8 @@ export const devFlowApi = {
     const res = await fetch(`${BASE_URL}/github/oauth/connect`, {
       method: 'POST',
       headers: getAuthHeaders(true),
-      body: JSON.stringify({ returnPath }),
+      credentials: 'include',
+      body: JSON.stringify({ returnPath, scopeMode }),
       signal: AbortSignal.timeout(5000),
     });
 
@@ -1677,3 +1708,174 @@ export const marketplaceApi = {
   },
 };
 
+export interface AiChatStatus {
+  serverConfigured: boolean;
+  aiProviderMode: string;
+  model: string;
+  providerHealthVerified?: boolean;
+  sessionStoreScope?: string;
+  byokAllowed: boolean;
+  sessionKeyActive: boolean;
+  sessionKeyExpiresAt: string | null;
+  activeKeySource: 'server' | 'session' | 'none';
+  limits: {
+    maxMessageChars: number;
+    maxHistoryMessages: number;
+    maxTotalChars: number;
+    rateLimitWindowMs: number;
+    rateLimitMaxRequests: number;
+  };
+}
+
+export interface AiChatContextProject {
+  id: string;
+  title: string;
+  status: string;
+  milestoneCount: number;
+  hasRepository: boolean;
+}
+
+export interface AiChatMessagePayload {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiChatSendRequest {
+  messages: AiChatMessagePayload[];
+  projectId?: string;
+  includeContext?: {
+    milestones?: boolean;
+    repositorySummary?: boolean;
+  };
+}
+
+export interface AiChatSendResponse {
+  reply: string;
+  model: string;
+  keySource: 'server' | 'session';
+  latencyMs: number;
+  usage: {
+    promptTokens: number | null;
+    completionTokens: number | null;
+  };
+  contextIncluded: {
+    projectTitle?: string;
+    milestonesCount?: number;
+    repositoryIncluded: boolean;
+  };
+}
+
+export class AiChatRequestError extends Error {
+  code: string;
+  status: number;
+
+  constructor(message: string, code = 'AI_CHAT_ERROR', status = 500) {
+    super(message);
+    this.name = 'AiChatRequestError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function parseApiErrorCode(payload: any, fallback: string): string {
+  return payload?.error?.code || payload?.code || fallback;
+}
+
+export const aiChatApi = {
+  async getStatus(signal?: AbortSignal): Promise<AiChatStatus> {
+    const res = await fetch(`${BASE_URL}/ai/chat/status`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      signal: signal ?? AbortSignal.timeout(8000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not load AI chat status.'),
+        parseApiErrorCode(json, 'AI_STATUS_FAILED'),
+        res.status
+      );
+    }
+    return json as AiChatStatus;
+  },
+
+  async getContextProjects(signal?: AbortSignal): Promise<AiChatContextProject[]> {
+    const res = await fetch(`${BASE_URL}/ai/chat/projects`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      signal: signal ?? AbortSignal.timeout(8000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not load accessible projects.'),
+        parseApiErrorCode(json, 'AI_PROJECTS_FAILED'),
+        res.status
+      );
+    }
+    return (json?.projects || []) as AiChatContextProject[];
+  },
+
+  async saveSessionKey(apiKey: string): Promise<{ active: boolean; expiresAt: string }> {
+    const res = await fetch(`${BASE_URL}/ai/chat/session-key`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      credentials: 'include',
+      body: JSON.stringify({ apiKey }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not save session Gemini key.'),
+        parseApiErrorCode(json, 'AI_SESSION_KEY_ERROR'),
+        res.status
+      );
+    }
+    return {
+      active: Boolean(json?.active),
+      expiresAt: String(json?.expiresAt || ''),
+    };
+  },
+
+  async clearSessionKey(): Promise<void> {
+    const res = await fetch(`${BASE_URL}/ai/chat/session-key`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      signal: AbortSignal.timeout(8000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not remove session Gemini key.'),
+        parseApiErrorCode(json, 'AI_SESSION_KEY_ERROR'),
+        res.status
+      );
+    }
+  },
+
+  async sendMessage(
+    payload: AiChatSendRequest,
+    signal?: AbortSignal
+  ): Promise<AiChatSendResponse> {
+    const res = await fetch(`${BASE_URL}/ai/chat`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      credentials: 'include',
+      body: JSON.stringify(payload),
+      signal,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'AI chat request failed.'),
+        parseApiErrorCode(json, 'AI_PROVIDER_ERROR'),
+        res.status
+      );
+    }
+    return json as AiChatSendResponse;
+  },
+};

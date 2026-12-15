@@ -2,6 +2,7 @@ import { Request, Response, NextFunction, CookieOptions } from 'express';
 import { env } from '../../config/env';
 import { authService } from './auth.service';
 import { ForbiddenError } from '../../utils/errors';
+import { AI_SESSION_KEY_COOKIE, sessionGeminiKeyStore } from '../ai/sessionKey.store';
 
 const getRefreshTokenCookieName = (): string => {
   const isProd = env.NODE_ENV === 'production';
@@ -78,14 +79,22 @@ export class AuthController {
     try {
       const cookieName = getRefreshTokenCookieName();
       const rawToken = req.cookies[cookieName];
+      const aiSessionKeyId = req.cookies?.[AI_SESSION_KEY_COOKIE] as string | undefined;
 
       await authService.logout(rawToken);
+      sessionGeminiKeyStore.clear(aiSessionKeyId);
 
       res.clearCookie(cookieName, {
         path: '/',
         httpOnly: true,
         secure: env.NODE_ENV === 'production' || env.REFRESH_COOKIE_SAME_SITE === 'none',
         sameSite: env.REFRESH_COOKIE_SAME_SITE,
+      });
+      res.clearCookie(AI_SESSION_KEY_COOKIE, {
+        path: '/api',
+        httpOnly: true,
+        secure: env.NODE_ENV === 'production' || env.REFRESH_COOKIE_SAME_SITE === 'none',
+        sameSite: 'lax',
       });
 
       res.status(200).json({ success: true, message: 'Logged out successfully' });
@@ -180,6 +189,15 @@ export class AuthController {
         return;
       }
     } catch (err) {
+      const accept = req.headers.accept || '';
+      if (accept.includes('text/html')) {
+        const code =
+          err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+            ? (err as { code: string }).code
+            : 'oauth_failed';
+        res.redirect(`${env.CLIENT_URL}/#/integrations?github_error=${encodeURIComponent(code)}`);
+        return;
+      }
       next(err);
     }
   }

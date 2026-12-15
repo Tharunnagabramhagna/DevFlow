@@ -1,3 +1,4 @@
+import { DevelopmentReport } from './workspace/DevelopmentReport';
 import { useReportingCurrency } from '@/components/common/ReportingCurrency';
 import React, { useState, useEffect } from 'react';
 import { useSidebar } from '@/contexts/SidebarContext';
@@ -5,7 +6,6 @@ import { useAuth } from '@/contexts/AuthContext';
 import { devFlowApi } from '@/services/api';
 import { DeveloperTelemetry, Project, Milestone } from '@/types';
 import {
-  Zap,
   TrendingUp,
   DollarSign,
   ShieldCheck,
@@ -20,27 +20,31 @@ import {
 interface MonthlyDataPoint {
   month: string;
   spend: number;
-  velocity: number;
 }
 
 const DEMO_MONTHLY_SERIES: MonthlyDataPoint[] = [
-  { month: 'Jan', spend: 4200, velocity: 82 },
-  { month: 'Feb', spend: 8500, velocity: 86 },
-  { month: 'Mar', spend: 11200, velocity: 90 },
-  { month: 'Apr', spend: 9800, velocity: 88 },
-  { month: 'May', spend: 14400, velocity: 92 },
-  { month: 'Jun', spend: 12100, velocity: 91 },
-  { month: 'Jul', spend: 18400, velocity: 94 },
-  { month: 'Aug', spend: 15600, velocity: 93 },
-  { month: 'Sep', spend: 19500, velocity: 96 },
-  { month: 'Oct', spend: 21800, velocity: 97 },
-  { month: 'Nov', spend: 23500, velocity: 98 },
-  { month: 'Dec', spend: 24000, velocity: 98 },
+  { month: 'Jan', spend: 4200 },
+  { month: 'Feb', spend: 8500 },
+  { month: 'Mar', spend: 11200 },
+  { month: 'Apr', spend: 9800 },
+  { month: 'May', spend: 14400 },
+  { month: 'Jun', spend: 12100 },
+  { month: 'Jul', spend: 18400 },
+  { month: 'Aug', spend: 15600 },
+  { month: 'Sep', spend: 19500 },
+  { month: 'Oct', spend: 21800 },
+  { month: 'Nov', spend: 23500 },
+  { month: 'Dec', spend: 24000 },
 ];
 
 export const AnalyticsPage: React.FC = () => {
+  const { isClient } = useAuth();
+  return isClient ? <FinancialAnalytics /> : <DevelopmentReport />;
+};
+
+function FinancialAnalytics() {
   const { openMobileSidebar } = useSidebar();
-  const { isClient, isGuest } = useAuth();
+  const { isGuest } = useAuth();
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [hoveredPoint, setHoveredPoint] = useState<MonthlyDataPoint | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
@@ -105,10 +109,6 @@ export const AnalyticsPage: React.FC = () => {
     : (financials?.timeSeries || []).map((pt) => ({
         month: pt.label,
         spend: Number(pt.clientSpend ?? pt.received ?? 0),
-        velocity:
-          pt.pending + pt.received > 0
-            ? Math.min(100, Math.round((pt.received / Math.max(pt.pending + pt.received, 1)) * 100))
-            : 0,
       }));
 
   // Chart configuration
@@ -119,14 +119,12 @@ export const AnalyticsPage: React.FC = () => {
   const innerW = chartWidth - paddingX * 2;
   const innerH = chartHeight - paddingY * 2;
 
-  const maxVal = isClient
-    ? Math.max(100, ...activeSeries.map((d) => d.spend))
-    : 100;
+  const maxVal = Math.max(100, ...activeSeries.map((d) => d.spend));
 
   const points =
     activeSeries.length > 0
       ? activeSeries.map((d, index) => {
-          const val = isClient ? d.spend : d.velocity;
+          const val = d.spend;
           const x =
             activeSeries.length === 1
               ? paddingX + innerW / 2
@@ -154,19 +152,6 @@ export const AnalyticsPage: React.FC = () => {
   const pendingSpend = Number(financials?.pendingPaymentAmount ?? 0);
   const remainingBuffer = Math.max(0, totalAllocatedBudget - settledSpend);
 
-  const totalMilestonesCount = milestones.length;
-  const completedMilestonesCount = milestones.filter(
-    (m) => m.status === 'client_approved' || m.status === 'paid'
-  ).length;
-  const deliveryRate =
-    totalMilestonesCount > 0 ? Math.round((completedMilestonesCount / totalMilestonesCount) * 100) : 0;
-  const verificationRate = Number(telemetry?.aiVerificationPassRate ?? 0);
-  const earnedPayouts = Number(
-    financials?.completedPayoutAmount ??
-      financials?.receivedPaymentAmount ??
-      0
-  );
-
   return (
     <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-slate-50 dark:bg-[#080D18] text-slate-900 dark:text-white transition-colors duration-200">
       {/* HEADER */}
@@ -181,22 +166,16 @@ export const AnalyticsPage: React.FC = () => {
           <div>
             <div className="flex items-center gap-2.5">
               <h1 className="font-heading text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white tracking-tight leading-none">
-                {isClient ? 'Financial Analytics' : 'Development Analytics'}
+                Financial Analytics
               </h1>
               <span
-                className={`text-[10px] font-sans font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider ${
-                  isClient
-                    ? 'bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-800/60'
-                    : 'bg-purple-50 dark:bg-purple-950/80 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-800/60'
-                }`}
+                className="text-[10px] font-sans font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider bg-blue-50 dark:bg-blue-950/80 text-blue-700 dark:text-blue-400 border-blue-200 dark:border-blue-800/60"
               >
-                {isClient ? 'PAYPAL SPEND TELEMETRY' : 'AST VELOCITY METRICS'}
+                PAYPAL SPEND TELEMETRY
               </span>
             </div>
             <p className="font-sans text-xs text-slate-500 dark:text-slate-400 mt-1 hidden sm:block">
-              {isClient
-                ? 'Budget expenditure, milestone spend burn, outstanding liabilities and PayPal settlement history.'
-                : 'Delivery velocity, milestone completion rate, AST code verification pass rate and earned payouts.'}
+              Budget expenditure, milestone spend burn, outstanding liabilities and PayPal settlement history.
             </p>
           </div>
         </div>
@@ -209,7 +188,7 @@ export const AnalyticsPage: React.FC = () => {
           >
             <Download className="w-4 h-4" />
             <span className="hidden sm:inline">
-              {isClient ? 'Export Statement' : 'Export Metrics'}
+              Export Statement
             </span>
           </button>
 
@@ -239,12 +218,10 @@ export const AnalyticsPage: React.FC = () => {
                   {isGuest ? (
                     <>
                       <div className="font-semibold text-slate-800 dark:text-white">
-                        {isClient ? 'Escrow Release Completed (Demo)' : 'AST Verification Confirmed (Demo)'}
+                        Escrow Release Completed (Demo)
                       </div>
                       <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {isClient
-                          ? '$4,500.00 settled via PayPal sandbox for Milestone 2'
-                          : '98.4% syntax score confirmed on sample commit'}
+                        $4,500.00 settled via PayPal sandbox for Milestone 2
                       </div>
                     </>
                   ) : (
@@ -284,117 +261,58 @@ export const AnalyticsPage: React.FC = () => {
         {selector}
         {/* KPI CARDS */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {isClient ? (
-            <>
-              <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                  <span className="font-medium">Total Allocated Budget</span>
-                  <DollarSign className="w-4 h-4 text-blue-500" />
-                </div>
-                <div className="text-2xl font-extrabold text-slate-900 dark:text-white font-mono mt-2">
-                  {money(isGuest ? 38500 : totalAllocatedBudget)}
-                </div>
-                <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 flex items-center gap-1">
-                  <TrendingUp className="w-3.5 h-3.5" />
-                  <span>{isGuest ? 'Across 4 demo projects' : `Across ${relevantProjects.length} project(s)`}</span>
-                </div>
-              </div>
+          <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
+              <span className="font-medium">Total Allocated Budget</span>
+              <DollarSign className="w-4 h-4 text-blue-500" />
+            </div>
+            <div className="text-2xl font-extrabold text-slate-900 dark:text-white font-mono mt-2">
+              {money(isGuest ? 38500 : totalAllocatedBudget)}
+            </div>
+            <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 flex items-center gap-1">
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>{isGuest ? 'Across 4 demo projects' : `Across ${relevantProjects.length} project(s)`}</span>
+            </div>
+          </div>
 
-              <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                  <span className="font-medium">Settled Milestone Spend</span>
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500" />
-                </div>
-                <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono mt-2">
-                  {money(isGuest ? 23500 : settledSpend)}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  {isGuest ? 'Confirmed via PayPal demo webhooks' : 'Settled invoices & payments'}
-                </div>
-              </div>
+          <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
+              <span className="font-medium">Settled Milestone Spend</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            </div>
+            <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono mt-2">
+              {money(isGuest ? 23500 : settledSpend)}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+              {isGuest ? 'Confirmed via PayPal demo webhooks' : 'Settled invoices & payments'}
+            </div>
+          </div>
 
-              <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                  <span className="font-medium">Outstanding Invoices</span>
-                  <Clock className="w-4 h-4 text-amber-500" />
-                </div>
-                <div className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 font-mono mt-2">
-                  {money(isGuest ? 4500 : pendingSpend)}
-                </div>
-                <div className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
-                  {isGuest ? '2 deliverables pending review' : 'Awaiting invoice settlement'}
-                </div>
-              </div>
+          <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
+              <span className="font-medium">Outstanding Invoices</span>
+              <Clock className="w-4 h-4 text-amber-500" />
+            </div>
+            <div className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 font-mono mt-2">
+              {money(isGuest ? 4500 : pendingSpend)}
+            </div>
+            <div className="text-[11px] text-amber-600 dark:text-amber-400 mt-1">
+              {isGuest ? '2 deliverables pending review' : 'Awaiting invoice settlement'}
+            </div>
+          </div>
 
-              <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                  <span className="font-medium">Remaining Capital Buffer</span>
-                  <ShieldCheck className="w-4 h-4 text-indigo-500" />
-                </div>
-                <div className="text-2xl font-extrabold text-blue-600 dark:text-blue-400 font-mono mt-2">
-                  {money(isGuest ? 10500 : remainingBuffer)}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Remaining allocated project budget
-                </div>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                  <span className="font-medium">Delivery Velocity</span>
-                  <Zap className="w-4 h-4 text-purple-500" />
-                </div>
-                <div className="text-2xl font-extrabold text-slate-900 dark:text-white font-mono mt-2">
-                  {isGuest ? '94.2%' : `${deliveryRate}%`}
-                </div>
-                <div className="text-[11px] text-emerald-600 dark:text-emerald-400 mt-1 flex items-center gap-1">
-                  <TrendingUp className="w-3.5 h-3.5" />
-                  <span>{isGuest ? 'On-schedule demo completion' : 'Milestone approval rate'}</span>
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                  <span className="font-medium">AST Code Verification</span>
-                  <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                </div>
-                <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 font-mono mt-2">
-                  {isGuest ? '98.4%' : `${verificationRate}%`}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Verified evidence acceptance score
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                  <span className="font-medium">Completed Milestones</span>
-                  <CheckCircle2 className="w-4 h-4 text-blue-500" />
-                </div>
-                <div className="text-2xl font-extrabold text-blue-600 dark:text-blue-400 font-mono mt-2">
-                  {isGuest ? '14 / 16' : `${completedMilestonesCount} / ${totalMilestonesCount}`}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  {isGuest ? '87.5% demo achievement' : `${deliveryRate}% deliverable achievement rate`}
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
-                <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
-                  <span className="font-medium">Total Earned Payouts</span>
-                  <DollarSign className="w-4 h-4 text-teal-500" />
-                </div>
-                <div className="text-2xl font-extrabold text-teal-600 dark:text-teal-400 font-mono mt-2">
-                  {money(isGuest ? 28000 : earnedPayouts)}
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Settled developer milestone earnings
-                </div>
-              </div>
-            </>
-          )}
+          <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-5 shadow-xs">
+            <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs">
+              <span className="font-medium">Remaining Capital Buffer</span>
+              <ShieldCheck className="w-4 h-4 text-indigo-500" />
+            </div>
+            <div className="text-2xl font-extrabold text-blue-600 dark:text-blue-400 font-mono mt-2">
+              {money(isGuest ? 10500 : remainingBuffer)}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+              Remaining allocated project budget
+            </div>
+          </div>
         </div>
 
         {/* PRIMARY TELEMETRY CHART */}
@@ -402,19 +320,17 @@ export const AnalyticsPage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200/80 dark:border-[#26344B] pb-3.5">
             <div>
               <h3 className="font-heading text-base sm:text-lg font-bold text-slate-900 dark:text-white">
-                {isClient ? 'Capital Expenditure & Spend Burn' : 'Sprint Velocity & Financial Burndown'}
+                Capital Expenditure & Spend Burn
               </h3>
               <p className="font-sans text-xs sm:text-sm text-slate-500 dark:text-slate-400">
-                {isClient
-                  ? 'Milestone invoice settlements across active developer engagements'
-                  : 'Milestone completion progress and verified payout telemetry'}
+                Milestone invoice settlements across active developer engagements
               </p>
             </div>
             <div className="flex items-center gap-3 text-xs sm:text-sm font-mono text-slate-500 dark:text-slate-400">
               <span className="flex items-center gap-1.5">
-                <span className={`w-3 h-3 rounded-full ${isClient ? 'bg-[#2563EB]' : 'bg-purple-500'}`} />
+                <span className="w-3 h-3 rounded-full bg-[#2563EB]" />
                 <span className="text-slate-700 dark:text-slate-300">
-                  {isClient ? 'Spend ($ USD)' : 'Completion Ratio (%)'}
+                  Spend ($ USD)
                 </span>
               </span>
               <span>&bull; {isGuest ? 'Demo Sample' : 'Live Telemetry'}</span>
@@ -442,8 +358,8 @@ export const AnalyticsPage: React.FC = () => {
                 >
                   <defs>
                     <linearGradient id="analyticsGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={isClient ? '#2563EB' : '#8B5CF6'} stopOpacity="0.35" />
-                      <stop offset="100%" stopColor={isClient ? '#2563EB' : '#8B5CF6'} stopOpacity="0.0" />
+                      <stop offset="0%" stopColor="#2563EB" stopOpacity="0.35" />
+                      <stop offset="100%" stopColor="#2563EB" stopOpacity="0.0" />
                     </linearGradient>
                   </defs>
                   {areaD && <path d={areaD} fill="url(#analyticsGrad)" />}
@@ -451,7 +367,7 @@ export const AnalyticsPage: React.FC = () => {
                     <path
                       d={pathD}
                       fill="none"
-                      stroke={isClient ? '#2563EB' : '#8B5CF6'}
+                      stroke="#2563EB"
                       strokeWidth="2.5"
                       strokeLinecap="round"
                     />
@@ -462,9 +378,7 @@ export const AnalyticsPage: React.FC = () => {
                       cx={pt.x}
                       cy={pt.y}
                       r={hoveredPoint?.month === pt.month ? 6 : 3.5}
-                      className={`${
-                        isClient ? 'fill-[#2563EB]' : 'fill-[#8B5CF6]'
-                      } stroke-white dark:stroke-[#080D18] stroke-2 cursor-pointer transition-all`}
+                      className="fill-[#2563EB] stroke-white dark:stroke-[#080D18] stroke-2 cursor-pointer transition-all"
                       onMouseEnter={() => setHoveredPoint(pt)}
                       onMouseLeave={() => setHoveredPoint(null)}
                     />
@@ -479,7 +393,7 @@ export const AnalyticsPage: React.FC = () => {
 
                 {hoveredPoint && (
                   <div className="mt-2 text-center text-xs font-mono font-bold text-blue-600 dark:text-blue-400">
-                    {hoveredPoint.month}: {isClient ? `${money(hoveredPoint.spend)} spent` : `${hoveredPoint.velocity}% ratio`}
+                    {hoveredPoint.month}: {`${money(hoveredPoint.spend)} spent`}
                   </div>
                 )}
               </>
@@ -491,7 +405,7 @@ export const AnalyticsPage: React.FC = () => {
         <div className="rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200/80 dark:border-[#26344B] p-6 shadow-xs space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-slate-200/80 dark:border-[#26344B]">
             <h3 className="font-heading text-base font-bold text-slate-900 dark:text-white">
-              {isClient ? 'Project Budget Allocation & Burn Ledger' : 'Milestone Verification & Payout Feed'}
+              Project Budget Allocation & Burn Ledger
             </h3>
             <span className="text-xs text-slate-400 font-mono">
               {isGuest ? 'Demo Sample Ledger' : 'Database Ledger'}
@@ -503,15 +417,15 @@ export const AnalyticsPage: React.FC = () => {
               <thead>
                 <tr className="border-b border-slate-200 dark:border-[#26344B] text-slate-400 text-xs uppercase tracking-wider font-semibold">
                   <th className="pb-3 px-3">Project / Deliverable</th>
-                  <th className="pb-3 px-3">{isClient ? 'Assigned Studio' : 'Client Organization'}</th>
-                  <th className="pb-3 px-3">{isClient ? 'Total Budget' : 'Milestone Amount'}</th>
-                  <th className="pb-3 px-3">{isClient ? 'Progress' : 'Verification Score'}</th>
+                  <th className="pb-3 px-3">Assigned Studio</th>
+                  <th className="pb-3 px-3">Total Budget</th>
+                  <th className="pb-3 px-3">Progress</th>
                   <th className="pb-3 px-3">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-[#26344B]/60 font-sans">
                 {isGuest ? (
-                  isClient ? (
+                  (
                     <>
                       <tr className="hover:bg-slate-50 dark:hover:bg-[#152238]/40 transition-colors">
                         <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">Payment Gateway Integration</td>
@@ -525,22 +439,8 @@ export const AnalyticsPage: React.FC = () => {
                         </td>
                       </tr>
                     </>
-                  ) : (
-                    <>
-                      <tr className="hover:bg-slate-50 dark:hover:bg-[#152238]/40 transition-colors">
-                        <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">OAuth2 PKCE Flow &amp; Token Rotation</td>
-                        <td className="py-3 px-3 text-slate-500 dark:text-slate-300">Meridian Labs</td>
-                        <td className="py-3 px-3 font-mono font-semibold text-emerald-600 dark:text-emerald-400 font-bold">$4,500.00</td>
-                        <td className="py-3 px-3 font-mono text-blue-600 dark:text-blue-400 font-bold">98.4% (Demo)</td>
-                        <td className="py-3 px-3">
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
-                            Settled (Demo)
-                          </span>
-                        </td>
-                      </tr>
-                    </>
                   )
-                ) : isClient ? (
+                ) : (
                   projects.length > 0 ? (
                     projects.map((p) => (
                       <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-[#152238]/40 transition-colors">
@@ -564,35 +464,6 @@ export const AnalyticsPage: React.FC = () => {
                       </td>
                     </tr>
                   )
-                ) : milestones.length > 0 ? (
-                  milestones.map((m) => {
-                    const parent = projects.find((p) => p.id === m.projectId);
-                    return (
-                      <tr key={m.id} className="hover:bg-slate-50 dark:hover:bg-[#152238]/40 transition-colors">
-                        <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{m.title}</td>
-                        <td className="py-3 px-3 text-slate-500 dark:text-slate-300">{parent?.clientName || 'Workspace'}</td>
-                        <td className="py-3 px-3 font-mono font-semibold text-emerald-600 dark:text-emerald-400 font-bold">
-                          {money(Number(m.amount || 0), m.currency)}
-                        </td>
-                        <td className="py-3 px-3 font-mono text-blue-600 dark:text-blue-400 font-bold">
-                          {typeof (m.aiReport?.confidence ?? m.aiReport?.confidenceScore ?? m.aiReport?.overallScore) === 'number'
-                            ? `${m.aiReport?.confidence ?? m.aiReport?.confidenceScore ?? m.aiReport?.overallScore}%`
-                            : 'Pending AI Check'}
-                        </td>
-                        <td className="py-3 px-3">
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-950/80 text-blue-300 border border-blue-800 uppercase">
-                            {m.status}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })
-                ) : (
-                  <tr>
-                    <td colSpan={5} className="py-6 text-center text-xs text-slate-400">
-                      No milestone deliverables recorded yet.
-                    </td>
-                  </tr>
                 )}
               </tbody>
             </table>

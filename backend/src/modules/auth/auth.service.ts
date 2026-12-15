@@ -15,11 +15,22 @@ import {
 import {
   AppError,
   BadRequestError,
+  ForbiddenError,
   UnauthorizedError,
   ConflictError,
   NotFoundError,
 } from '../../utils/errors';
 import { RegisterDto, LoginDto } from './auth.schema';
+
+export function hasGitHubRepoScope(scopes?: string | null): boolean {
+  if (!scopes) return true;
+  if (scopes === 'REVOKED') return false;
+  const parsed = scopes
+    .split(/[,\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return parsed.includes('repo') || parsed.includes('public_repo');
+}
 
 export interface SanitizedUser {
   id: string;
@@ -37,6 +48,15 @@ export interface SanitizedUser {
   createdAt: Date;
 }
 
+export function sanitizeUserScopesFlag(user: User & { githubScopes?: string | null }): boolean {
+  if (!user.githubId) return false;
+  if (user.githubScopes === 'REVOKED') return false;
+  return Boolean(
+    user.githubConnectedAt ||
+      (user.githubAccessToken && hasGitHubRepoScope(user.githubScopes))
+  );
+}
+
 export const sanitizeUser = (user: User): SanitizedUser => ({
   id: user.id,
   email: user.email,
@@ -44,7 +64,7 @@ export const sanitizeUser = (user: User): SanitizedUser => ({
   role: user.role,
   avatarUrl: user.avatarUrl,
   bio: user.bio,
-  githubConnected: Boolean(user.githubId && user.githubAccessToken),
+  githubConnected: sanitizeUserScopesFlag(user as User & { githubScopes?: string | null }),
   githubUsername: user.githubUsername ?? null,
   githubConnectedAt: user.githubConnectedAt ?? null,
   createdAt: user.createdAt,
@@ -407,7 +427,8 @@ export class AuthService {
    */
   async initiateGitHubConnectOAuth(
     userId: string,
-    returnPath = '/dashboard'
+    returnPath = '/dashboard',
+    scopeMode: 'identity' | 'repo' = 'identity'
   ): Promise<{ authorizeUrl: string; rawState: string }> {
     if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
       throw new AppError(
@@ -426,14 +447,15 @@ export class AuthService {
     const safeReturnPath = sanitizeReturnPath(returnPath);
     const { rawState } = await this.createOAuthState(codeVerifier, {
       initiatingUserId: userId,
-      purpose: 'CONNECT_GITHUB',
+      purpose: scopeMode === 'repo' ? 'CONNECT_GITHUB_REPO' : 'CONNECT_GITHUB',
       returnPath: safeReturnPath,
     });
     const redirectUri = env.GITHUB_CALLBACK_URL || `${env.CLIENT_URL}/api/auth/github/callback`;
+    const requestedScope = scopeMode === 'repo' ? 'read:user user:email repo' : 'read:user user:email';
     const params = new URLSearchParams({
       client_id: env.GITHUB_CLIENT_ID,
       redirect_uri: redirectUri,
-      scope: 'read:user user:email repo',
+      scope: requestedScope,
       state: rawState,
       code_challenge: codeChallenge,
       code_challenge_method: 'S256',
@@ -467,10 +489,22 @@ export class AuthService {
           purpose = stateContext.purpose;
           safeReturnPath = sanitizeReturnPath(stateContext.returnPath);
         } catch {
-          // Ignore expired/mismatched state on user-cancelled callback and fall back cleanly
+          // Safely peek unvalidated state ONLY to determine redirect target on canceled consent (never grants auth)
+          try {
+            const peeked = await this.prisma.oAuthState.findUnique({
+              where: { stateHash: hashToken(state) },
+            });
+            if (peeked) {
+              purpose = peeked.purpose || 'LOGIN';
+              safeReturnPath = sanitizeReturnPath(peeked.returnPath);
+            }
+          } catch {
+            // Fall back cleanly
+          }
         }
       }
-      if (purpose === 'CONNECT_GITHUB') {
+      const isConnectFlow = purpose === 'CONNECT_GITHUB' || purpose === 'CONNECT_GITHUB_REPO';
+      if (isConnectFlow) {
         return {
           action: 'REDIRECT',
           redirectUrl: `${env.CLIENT_URL}/#${safeReturnPath}?github_error=${encodeURIComponent(oauthError)}`,
@@ -493,8 +527,28 @@ export class AuthService {
     );
     const safeReturnPath = sanitizeReturnPath(returnPath);
 
+    const isConnectFlow = purpose === 'CONNECT_GITHUB' || purpose === 'CONNECT_GITHUB_REPO';
+    if (isConnectFlow) {
+      if (!rawCookieState) {
+        throw new UnauthorizedError('OAuth state mismatch or missing cookie state');
+      }
+      if (!initiatingUserId) {
+        throw new UnauthorizedError('GitHub authorization callback is missing initiating user binding.');
+      }
+      const initiator = await this.prisma.user.findUnique({
+        where: { id: initiatingUserId },
+        select: { id: true, role: true },
+      });
+      if (!initiator) {
+        throw new UnauthorizedError('Initiating DevFlow user account was not found.');
+      }
+      if (initiator.role === Role.CLIENT) {
+        throw new ForbiddenError('Only Developer or Admin accounts can authorize GitHub accounts.');
+      }
+    }
+
     if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
-      if (purpose === 'CONNECT_GITHUB') {
+      if (isConnectFlow) {
         return {
           action: 'REDIRECT',
           redirectUrl: `${env.CLIENT_URL}/#${safeReturnPath}?github_error=github_not_configured`,
@@ -524,12 +578,17 @@ export class AuthService {
       throw new BadRequestError('Failed to exchange code with GitHub');
     }
 
-    const tokenData = (await tokenResponse.json()) as { access_token?: string; error?: string };
+    const tokenData = (await tokenResponse.json()) as {
+      access_token?: string;
+      scope?: string;
+      error?: string;
+    };
     if (!tokenData.access_token) {
       throw new BadRequestError(tokenData.error || 'GitHub did not return an access token');
     }
 
     const githubAccessToken = tokenData.access_token;
+    const grantedScope = typeof tokenData.scope === 'string' ? tokenData.scope.trim() : '';
 
     // 3. Fetch GitHub profile
     const profileResponse = await fetch('https://api.github.com/user', {
@@ -555,7 +614,15 @@ export class AuthService {
     const encryptedGithubAccessToken = encryptSecret(githubAccessToken);
 
     // Authenticated Developer GitHub Connection flow (does NOT create a new auth session)
-    if (purpose === 'CONNECT_GITHUB' && initiatingUserId) {
+    if (isConnectFlow && initiatingUserId) {
+      const repoGrantRequired = purpose === 'CONNECT_GITHUB_REPO';
+      if (repoGrantRequired && (!grantedScope || !hasGitHubRepoScope(grantedScope))) {
+        return {
+          action: 'REDIRECT',
+          redirectUrl: `${env.CLIENT_URL}/#${safeReturnPath}?github_error=insufficient_scope`,
+        };
+      }
+
       const existingOwner = await this.prisma.user.findUnique({
         where: { githubId },
       });
@@ -567,12 +634,17 @@ export class AuthService {
         };
       }
 
+      const persistedScope =
+        grantedScope || (repoGrantRequired ? 'read:user user:email repo' : 'read:user user:email');
+      const storesRepoToken = repoGrantRequired || hasGitHubRepoScope(persistedScope);
+
       await this.prisma.user.update({
         where: { id: initiatingUserId },
         data: {
           githubId,
-          githubAccessToken: encryptedGithubAccessToken,
+          githubAccessToken: storesRepoToken ? encryptedGithubAccessToken : null,
           githubUsername: profile.login,
+          githubScopes: persistedScope,
           githubConnectedAt: new Date(),
         },
       });
@@ -613,7 +685,7 @@ export class AuthService {
 
     const verifiedEmail = primaryVerified.email.toLowerCase();
 
-    // 5. User resolution logic:
+    // 5. User resolution logic (sign-in identity only; never grants repository access):
     // Case A: User already linked by githubId
     const existingByGithub = await this.prisma.user.findUnique({
       where: { githubId },
@@ -623,9 +695,10 @@ export class AuthService {
       await this.prisma.user.update({
         where: { id: existingByGithub.id },
         data: {
-          githubAccessToken: encryptedGithubAccessToken,
           githubUsername: profile.login,
-          githubConnectedAt: existingByGithub.githubConnectedAt ?? new Date(),
+          ...(!existingByGithub.githubAccessToken
+            ? { githubScopes: grantedScope || 'read:user user:email' }
+            : {}),
         },
       });
       const exchangeCode = await this.createOAuthExchangeCode(existingByGithub.id);
@@ -644,16 +717,17 @@ export class AuthService {
       return { action: 'LINK_REQUIRED', ticket };
     }
 
-    // Case C: Brand new user: provision account
+    // Case C: Brand new user: provision account (identity sign-in only, no repo token stored)
     const newUser = await this.prisma.user.create({
       data: {
         email: verifiedEmail,
         name: profile.name || profile.login,
         avatarUrl: profile.avatar_url,
         githubId,
-        githubAccessToken: encryptedGithubAccessToken,
+        githubAccessToken: null,
         githubUsername: profile.login,
-        githubConnectedAt: new Date(),
+        githubScopes: grantedScope || 'read:user user:email',
+        githubConnectedAt: null,
         role: Role.FREELANCER,
       },
     });
@@ -669,7 +743,7 @@ export class AuthService {
     pkceVerifier?: string,
     options?: {
       initiatingUserId?: string;
-      purpose?: 'LOGIN' | 'CONNECT_GITHUB';
+      purpose?: 'LOGIN' | 'CONNECT_GITHUB' | 'CONNECT_GITHUB_REPO';
       returnPath?: string;
     }
   ): Promise<{ rawState: string }> {

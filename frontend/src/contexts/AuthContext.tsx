@@ -220,6 +220,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!session?.user || isGuestSession || session.user.role === 'CLIENT') {
       return;
     }
+    // These two pages report saved state only. /github/status can probe GitHub.
+    if (/^#\/(integrations|analytics(?:\/development)?)\/?(?:\?|$)/.test(window.location.hash)) return;
     let active = true;
     fetch(`${API_BASE_URL}/github/status`, {
       headers: { Authorization: `Bearer ${session.accessToken}` },

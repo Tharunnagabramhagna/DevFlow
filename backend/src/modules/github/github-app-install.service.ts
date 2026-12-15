@@ -230,7 +230,7 @@ export class GitHubAppInstallService {
   private async consumeSetupState(
     state?: string,
     rawCookieState?: string
-  ): Promise<{ userId: string; returnPath: string }> {
+  ): Promise<{ userId: string; githubId: string | null; returnPath: string }> {
     if (
       typeof state !== 'string' ||
       !state.trim() ||
@@ -305,7 +305,7 @@ export class GitHubAppInstallService {
 
     const initiatingUser = await prisma.user.findUnique({
       where: { id: record.initiatingUserId },
-      select: { id: true, role: true },
+      select: { id: true, role: true, githubId: true },
     });
 
     if (!initiatingUser) {
@@ -316,8 +316,29 @@ export class GitHubAppInstallService {
 
     return {
       userId: initiatingUser.id,
+      githubId: (initiatingUser as { githubId?: string | null }).githubId ?? null,
       returnPath: sanitizeReturnPath(record.returnPath),
     };
+  }
+
+  /**
+   * Safely peeks the return path for an installation state ONLY for error redirect routing.
+   */
+  async peekReturnPath(state?: string): Promise<string> {
+    if (!state || typeof state !== 'string' || !state.trim()) {
+      return '/integrations';
+    }
+    try {
+      const record = await prisma.oAuthState.findUnique({
+        where: { stateHash: hashToken(state) },
+      });
+      if (record?.purpose === INSTALL_STATE_PURPOSE) {
+        return sanitizeReturnPath(record.returnPath);
+      }
+    } catch {
+      // Ignore lookup failures on error redirect fallback
+    }
+    return '/integrations';
   }
 
   /**
@@ -334,7 +355,10 @@ export class GitHubAppInstallService {
     reconciledRepoCount: number;
     returnPath: string;
   }> {
-    const { userId, returnPath } = await this.consumeSetupState(params.state, params.rawCookieState);
+    const { userId, githubId: linkedGitHubId, returnPath } = await this.consumeSetupState(
+      params.state,
+      params.rawCookieState
+    );
 
     if (params.setupAction === 'request') {
       throw new BadRequestError(
@@ -377,6 +401,18 @@ export class GitHubAppInstallService {
     }
 
     assertAllowedInstallationAccount(metadata.account.id, metadata.account.type);
+
+    if (
+      linkedGitHubId &&
+      metadata.account.type === 'User' &&
+      String(metadata.account.id) !== linkedGitHubId
+    ) {
+      throw new ForbiddenError(
+        'GitHub App installation account does not match your authorized GitHub identity.',
+        { installationAccountId: metadata.account.id },
+        'GITHUB_APP_ACCOUNT_MISMATCH'
+      );
+    }
 
     if (metadata.suspendedAt) {
       throw new ForbiddenError(
@@ -581,6 +617,47 @@ export class GitHubAppInstallService {
       page: result.page,
       hasMore: result.hasMore,
     };
+  }
+
+  /**
+   * Re-verifies the user's active installation with GitHub and reconciles authorized repositories.
+   * Updates installation status honestly if GitHub reports suspension or uninstallation.
+   */
+  async reconcileUserInstallation(user: VerifiedAccountUser) {
+    assertDeveloperOrAdmin(user.role);
+    const installation = await this.getActiveInstallationForUser(user.id);
+    try {
+      const metadata = await githubAppService.getInstallationMetadata(installation.installationId);
+      if (metadata.suspendedAt) {
+        if (typeof (prisma.gitHubAppInstallation as any)?.update === 'function') {
+          await prisma.gitHubAppInstallation.update({
+            where: { id: installation.id },
+            data: { status: GitHubInstallationStatus.SUSPENDED, suspendedAt: new Date(metadata.suspendedAt) },
+          });
+        }
+        throw new ForbiddenError(
+          'Your GitHub App installation is currently suspended.',
+          { installationId: installation.installationId },
+          'GITHUB_APP_SUSPENDED'
+        );
+      }
+      const repos = await this.reconcileInstallationRepositories(installation.id, installation.installationId);
+      return {
+        installation: toInstallationSummary(installation),
+        repositories: repos,
+        reconciledRepoCount: repos.length,
+      };
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'GITHUB_APP_INSTALLATION_NOT_FOUND') {
+        if (typeof (prisma.gitHubAppInstallation as any)?.update === 'function') {
+          await prisma.gitHubAppInstallation.update({
+            where: { id: installation.id },
+            data: { status: GitHubInstallationStatus.UNINSTALLED, uninstalledAt: new Date() },
+          });
+        }
+      }
+      throw err;
+    }
   }
 
   private async findAuthorizedRepoForInstallation(

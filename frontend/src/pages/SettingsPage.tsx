@@ -90,7 +90,7 @@ export const SettingsPage: React.FC = () => {
   // Navigation & Layout states
   const { openMobileSidebar } = useSidebar();
   const { theme: currentTheme, setTheme } = useTheme();
-  const { user, isGuest, isClient } = useAuth();
+  const { user, isGuest, isClient, githubConnected } = useAuth();
 
   // Active Tab synchronized with URL query parameter
   const rawTab = (searchParams.get('tab') || '').toLowerCase();
@@ -554,7 +554,7 @@ export const SettingsPage: React.FC = () => {
               <IntegrationsTab
                 isGuest={isGuest}
                 isClient={isClient}
-                githubConnected={true}
+                githubConnected={isGuest ? true : githubConnected}
                 githubUsername={user?.githubUsername || undefined}
                 onNavigateToAiTab={() => handleTabChange('ai')}
                 onOpenIntegrationsHub={() => navigate(isClient ? '/dashboard' : '/integrations')}

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bell, Briefcase, BarChart3, ChevronDown, CircleCheck, ClipboardList, CreditCard,
+  Bell, Bot, Briefcase, BarChart3, ChevronDown, CircleCheck, ClipboardList, CreditCard,
   FileBadge2, FileCode, FileText, FolderKanban, GitBranch, LayoutDashboard, LogOut, Menu,
   Moon, PanelLeftClose, PanelLeftOpen, Plug, Settings, ShieldCheck, Sparkles, Sun,
   UserCheck, UserSearch, X, type LucideIcon,
@@ -59,6 +59,7 @@ export function Sidebar() {
        ['/my-applications', 'My applications', ClipboardList]];
   const tools: Entry[] = [
     [isClient ? '/analytics/financial' : '/analytics/development', isClient ? 'Financial analytics' : 'Development analytics', BarChart3],
+    ['/ai-chat', 'AI Chat', Bot],
     ['/notifications', 'Notifications', Bell], ['/integrations', 'Integrations', Plug], ['/settings', 'Settings', Settings],
   ];
 

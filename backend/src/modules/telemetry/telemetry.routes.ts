@@ -10,6 +10,10 @@ import {
 import { AgentType } from '../ai/ai.schema';
 import { authenticate, requireNonGuest, assertVerifiedUser } from '../../middleware/auth';
 import { ForbiddenError, NotFoundError } from '../../utils/errors';
+import { decryptSecret } from '../../utils/crypto';
+import { hasGitHubRepoScope } from '../auth/auth.service';
+import { aiChatService } from '../ai/aiChat.service';
+import { AI_SESSION_KEY_COOKIE } from '../ai/sessionKey.store';
 import { computeFinancialSummary, parseTelemetryRange } from '../payments/financialSummary.service';
 
 export const telemetryRouter = Router();
@@ -224,6 +228,7 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
           githubId: true,
           githubAccessToken: true,
           githubUsername: true,
+          githubScopes: true,
           githubConnectedAt: true,
         },
       }),
@@ -381,7 +386,9 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
           oauthConfigured: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
           webhookConfigured: Boolean(env.GITHUB_WEBHOOK_SECRET || env.GITHUB_APP_WEBHOOK_SECRET),
           connected: Boolean(
-            (userRow?.githubId && userRow?.githubAccessToken) ||
+            (userRow?.githubId &&
+              (userRow as { githubScopes?: string | null })?.githubScopes !== 'REVOKED' &&
+              (userRow?.githubConnectedAt || userRow?.githubAccessToken)) ||
             (appInstallationRow && appInstallationRow.status === 'ACTIVE')
           ),
           username: userRow?.githubUsername ?? appInstallationRow?.accountLogin ?? null,
@@ -407,5 +414,153 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
     });
   } catch (err) {
     next(err);
+  }
+});
+
+// Both page reads are local snapshots. Never validate a token or contact a provider here.
+function workspaceProjects(userId: string) {
+  return {
+    isArchived: false,
+    OR: [{ createdById: userId }, { clientId: userId }, { leadDeveloperId: userId }, { members: { some: { userId } } }],
+  };
+}
+
+telemetryRouter.get('/delivery', authenticate, requireNonGuest, async (req, res, next) => {
+  try {
+    const user = assertVerifiedUser(req);
+    const milestones = await prisma.milestone.findMany({
+      where: { project: workspaceProjects(user.id) },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+      select: {
+        id: true, title: true, status: true, createdAt: true, updatedAt: true,
+        project: { select: { id: true, title: true } },
+        revisions: {
+          orderBy: { number: 'desc' }, take: 1,
+          select: { number: true, approval: { select: { decision: true } } },
+        },
+      },
+    });
+    res.set('Cache-Control', 'private, no-store').json(milestones.map(({ revisions, ...row }) => ({
+      ...row,
+      revision: revisions[0]?.number ?? null,
+      decision: revisions[0]?.approval?.decision ?? null,
+    })));
+  } catch (error) {
+    next(error);
+  }
+});
+
+telemetryRouter.get('/connections', authenticate, requireNonGuest, async (req, res, next) => {
+  try {
+    const { id: userId, role } = assertVerifiedUser(req);
+    const developer = role !== Role.CLIENT;
+    const [installations, userRow, projects] = await Promise.all([
+      prisma.gitHubAppInstallation.findMany({
+        where: { userId }, orderBy: { updatedAt: 'desc' },
+        select: {
+          id: true, installationId: true, status: true, accountId: true,
+          accountLogin: true, accountType: true, repositorySelection: true,
+          authorizedRepos: {
+            orderBy: { fullName: 'asc' },
+            select: { githubRepoId: true, fullName: true, defaultBranch: true, isPrivate: true },
+          },
+        },
+      }),
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { githubId: true, githubAccessToken: true, githubUsername: true, githubScopes: true, githubConnectedAt: true },
+      }),
+      prisma.project.findMany({
+        where: workspaceProjects(userId),
+        orderBy: { title: 'asc' },
+        select: {
+          id: true, title: true, githubRepoName: true, githubRepoOwner: true,
+          githubSyncedAt: true, githubSyncStatus: true, githubInstallationRecordId: true,
+          createdById: true, leadDeveloperId: true,
+          members: { where: { userId }, select: { role: true } },
+        },
+      }),
+    ]);
+
+    let oauthLinked = false;
+    let oauthRepoAccess = false;
+    let oauthReauthRequired = false;
+    const oauthUsername = userRow?.githubUsername ?? null;
+    if (userRow?.githubScopes === 'REVOKED') {
+      oauthReauthRequired = true;
+    } else if (userRow?.githubId && userRow?.githubAccessToken && hasGitHubRepoScope(userRow.githubScopes)) {
+      try {
+        decryptSecret(userRow.githubAccessToken);
+        oauthLinked = true;
+        oauthRepoAccess = true;
+      } catch {
+        oauthReauthRequired = true;
+      }
+    } else if (userRow?.githubId && userRow?.githubConnectedAt) {
+      oauthLinked = true;
+      oauthRepoAccess = false;
+    }
+
+    const active = installations.find(i => i.status === 'ACTIVE');
+    const latestInstallation = active || installations[0];
+    const app = active ? 'installed'
+      : installations.some(i => i.status === 'SUSPENDED') ? 'suspended' : 'not-installed';
+    const appUninstalled = !active && app === 'not-installed' && installations.some(i => i.status === 'UNINSTALLED');
+    // Match the personal account restriction in github-app-install.service.
+    const appAllowedForUser = !userRow?.githubId || !env.GITHUB_APP_ALLOWED_ACCOUNT_ID ||
+      String(userRow.githubId) === env.GITHUB_APP_ALLOWED_ACCOUNT_ID;
+    const appRestrictedByAllowlist = Boolean(
+      env.GITHUB_APP_ALLOWED_ACCOUNT_ID && userRow?.githubId && String(userRow.githubId) !== env.GITHUB_APP_ALLOWED_ACCOUNT_ID
+    );
+    const allowed = appAllowedForUser &&
+      (!active || (active.accountType === 'User' && String(active.accountId) === env.GITHUB_APP_ALLOWED_ACCOUNT_ID));
+    const appConfigured = Boolean(allowed && env.GITHUB_APP_ID && env.GITHUB_APP_SLUG && env.GITHUB_APP_ALLOWED_ACCOUNT_ID &&
+      (env.GITHUB_APP_PRIVATE_KEY || env.GITHUB_APP_PRIVATE_KEY_BASE64));
+    const paypalConfigured = Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET);
+    const sandbox = ['https://api-m.sandbox.paypal.com', 'https://api.sandbox.paypal.com']
+      .includes(new URL(env.PAYPAL_BASE_URL).origin);
+    const gemini = aiChatService.getStatus(userId, req.cookies?.[AI_SESSION_KEY_COOKIE]);
+    res.set('Cache-Control', 'private, no-store').json({
+      github: {
+        app,
+        appUninstalled,
+        appConfigured,
+        appRestrictedByAllowlist,
+        appSlug: appConfigured ? env.GITHUB_APP_SLUG || null : null,
+        appAccountLogin: latestInstallation?.accountLogin ?? null,
+        appInstallationId: active ? active.installationId : null,
+        appRepositorySelection: active ? active.repositorySelection : null,
+        authorizedRepos: allowed && active ? active.authorizedRepos : [],
+        oauthLinked,
+        oauthRepoAccess,
+        oauthUsername: oauthLinked || oauthReauthRequired ? oauthUsername : null,
+        oauthReauthRequired,
+        oauthConfigured: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_CALLBACK_URL),
+        projects: projects.map(p => ({
+          id: p.id, title: p.title,
+          repository: p.githubRepoOwner && p.githubRepoName ? p.githubRepoOwner + '/' + p.githubRepoName : null,
+          // A relink may leave an older repository's sync date on the project.
+          syncedAt: p.githubSyncStatus === 'SYNCED' && p.githubRepoOwner && p.githubRepoName ? p.githubSyncedAt : null,
+          syncMethod: p.githubInstallationRecordId
+            ? (appConfigured && p.githubInstallationRecordId === active?.id ? 'app' : null)
+            : (oauthRepoAccess ? 'oauth' : null),
+          canManage: developer && (role === Role.ADMIN || p.createdById === userId || p.leadDeveloperId === userId ||
+            p.members.some(m => ['LEAD_DEVELOPER', 'MEMBER', 'OWNER'].includes(m.role))),
+        })),
+      },
+      paypal: paypalConfigured ? (sandbox ? 'sandbox' : 'configured') : 'not-configured',
+      ai: env.AI_PROVIDER === 'gemini' && env.GEMINI_API_KEY ? 'configured'
+        : env.AI_PROVIDER === 'mock' ? 'simulation' : 'disabled',
+      gemini: {
+        serverConfigured: gemini.serverConfigured,
+        model: gemini.model,
+        byokAllowed: gemini.byokAllowed,
+        sessionKeyActive: gemini.sessionKeyActive,
+        sessionKeyExpiresAt: gemini.sessionKeyExpiresAt,
+        activeKeySource: gemini.activeKeySource,
+      },
+    });
+  } catch (error) {
+    next(error);
   }
 });

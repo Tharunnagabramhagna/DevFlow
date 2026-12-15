@@ -496,14 +496,35 @@ export const ProjectsPage: React.FC = () => {
                       </span>
                     </div>
                     <div className="space-y-2.5">
-                      <div className="p-3 rounded-xl bg-[#080D18] border border-[#26344B]">
-                        <div className="font-semibold text-white text-xs sm:text-sm">Payment Gateway Integration</div>
-                        <div className="text-xs text-slate-400 mt-0.5">Milestone 3 passed AI AST analysis (94.2%)</div>
-                      </div>
-                      <div className="p-3 rounded-xl bg-[#080D18] border border-[#26344B]">
-                        <div className="font-semibold text-white text-xs sm:text-sm">Analytics Dashboard</div>
-                        <div className="text-xs text-slate-400 mt-0.5">Settlement of $4,500.00 confirmed via PayPal Webhook</div>
-                      </div>
+                      {isGuest ? (
+                        <>
+                          <div className="p-3 rounded-xl bg-[#080D18] border border-[#26344B]">
+                            <div className="font-semibold text-white text-xs sm:text-sm">Payment Gateway Integration (Demo)</div>
+                            <div className="text-xs text-slate-400 mt-0.5">Sample Milestone 3 AI analysis preview</div>
+                          </div>
+                          <div className="p-3 rounded-xl bg-[#080D18] border border-[#26344B]">
+                            <div className="font-semibold text-white text-xs sm:text-sm">Analytics Dashboard (Demo)</div>
+                            <div className="text-xs text-slate-400 mt-0.5">Sample sandbox invoice preview event</div>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="p-3 rounded-xl bg-[#080D18] border border-[#26344B]">
+                          <div className="font-semibold text-white text-xs sm:text-sm">Workspace Notifications</div>
+                          <div className="text-xs text-slate-400 mt-1">
+                            View live delivery updates and alerts on the{' '}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setNotificationsOpen(false);
+                                navigate('/notifications');
+                              }}
+                              className="text-blue-400 underline hover:text-blue-300"
+                            >
+                              Notifications page
+                            </button>.
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}

@@ -35,11 +35,13 @@ export const GitHubConnectModal: React.FC<GitHubConnectModalProps> = ({
     setError(null);
     try {
       const { installUrl } = await devFlowApi.initiateGitHubAppInstall(returnPath);
-      window.location.href = installUrl;
+      if (new URL(installUrl).origin !== 'https://github.com') throw new Error('Invalid GitHub destination');
+      window.location.assign(installUrl);
     } catch (appErr: any) {
       try {
         const { authorizeUrl } = await devFlowApi.initiateGitHubConnect(returnPath);
-        window.location.href = authorizeUrl;
+        if (new URL(authorizeUrl).origin !== 'https://github.com') throw new Error('Invalid GitHub destination');
+        window.location.assign(authorizeUrl);
       } catch (oauthErr: any) {
         setError(
           appErr?.message ||

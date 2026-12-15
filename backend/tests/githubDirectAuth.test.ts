@@ -449,4 +449,108 @@ describe('Direct GitHub Authorization, Separation of States & Account Isolation'
     expect(dev2Res.body.github.app).toBe('not-installed');
     expect(dev2Res.body.github.authorizedRepos).toEqual([]);
   });
+
+  it('returns GITHUB_NOT_CONFIGURED without leaking env variable names when OAuth creds are missing', async () => {
+    (env as any).GITHUB_CLIENT_ID = undefined;
+    (env as any).GITHUB_CLIENT_SECRET = undefined;
+
+    const res = await request(app)
+      .post('/api/github/oauth/connect')
+      .set('Authorization', `Bearer ${dev1Token}`)
+      .send({ returnPath: '/integrations' });
+
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('GITHUB_NOT_CONFIGURED');
+    expect(JSON.stringify(res.body)).not.toContain('GITHUB_CLIENT_ID');
+    expect(JSON.stringify(res.body)).not.toContain('GITHUB_CLIENT_SECRET');
+  });
+
+  it('rejects expired or missing-cookie OAuth callbacks and never silently links duplicate GitHub identities', async () => {
+    // 1. Expired state on HTML browser callback redirects cleanly without modifying any user
+    const expiredRaw = 'expired-state-123';
+    (prisma.oAuthState.findUnique as any).mockResolvedValueOnce({
+      id: 'os-exp',
+      stateHash: hashToken(expiredRaw),
+      pkceVerifier: null,
+      purpose: 'CONNECT_GITHUB',
+      initiatingUserId: 'user-dev-1',
+      returnPath: '/integrations',
+      usedAt: null,
+      expiresAt: new Date(Date.now() - 60_000),
+    });
+
+    const expiredRes = await request(app)
+      .get(`/api/auth/github/callback?code=gh-code&state=${expiredRaw}`)
+      .set('Accept', 'text/html')
+      .set('Cookie', [`devflow_oauth_state=${expiredRaw}`]);
+    expect(expiredRes.status).toBe(302);
+    expect(expiredRes.headers.location).toBe('http://localhost:3000/#/integrations?github_error=UNAUTHORIZED');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+
+    // 2. Duplicate GitHub identity belonging to user-dev-2 cannot be linked onto user-dev-1
+    const validRaw = 'dup-identity-state-123';
+    (prisma.oAuthState.findUnique as any).mockResolvedValueOnce({
+      id: 'os-dup',
+      stateHash: hashToken(validRaw),
+      pkceVerifier: null,
+      purpose: 'CONNECT_GITHUB',
+      initiatingUserId: 'user-dev-1',
+      returnPath: '/integrations',
+      usedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    (prisma.oAuthState.update as any).mockResolvedValueOnce({ id: 'os-dup' });
+    (prisma.user.findUnique as any).mockImplementation(async ({ where }: any) => {
+      if (where.id === 'user-dev-1') return { id: 'user-dev-1', role: Role.DEVELOPER };
+      if (where.githubId === '445566') return { id: 'user-dev-2', githubId: '445566' };
+      return null;
+    });
+
+    global.fetch = vi.fn().mockImplementation(async (url: string) => {
+      if (url.includes('access_token')) {
+        return new Response(
+          JSON.stringify({ access_token: 'gho_dup_token', scope: 'read:user user:email' }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      if (url === 'https://api.github.com/user') {
+        return new Response(
+          JSON.stringify({ id: 445566, login: 'other-owner', name: 'Other', avatar_url: null }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    }) as any;
+
+    const dupRes = await request(app)
+      .get(`/api/auth/github/callback?code=gh-code&state=${validRaw}`)
+      .set('Accept', 'text/html')
+      .set('Cookie', [`devflow_oauth_state=${validRaw}`]);
+    expect(dupRes.status).toBe(302);
+    expect(dupRes.headers.location).toBe('http://localhost:3000/#/integrations?github_error=github_account_in_use');
+    expect(prisma.user.update).not.toHaveBeenCalled();
+
+    // 3. Logging out clears pending devflow_oauth_state cookie and arbitrary ?error= params stay sanitized
+    const rawErrState = 'sanitized-err-state';
+    (prisma.oAuthState.findUnique as any).mockResolvedValueOnce({
+      id: 'os-err-sanitize',
+      stateHash: hashToken(rawErrState),
+      pkceVerifier: null,
+      purpose: 'CONNECT_GITHUB',
+      initiatingUserId: 'user-dev-1',
+      returnPath: '/integrations',
+      usedAt: null,
+      expiresAt: new Date(Date.now() + 60_000),
+    });
+    const rawErrorCb = await request(app)
+      .get(`/api/auth/github/callback?error=raw_secret_provider_msg&state=${rawErrState}`)
+      .set('Cookie', [`devflow_oauth_state=${rawErrState}`]);
+    expect(rawErrorCb.status).toBe(302);
+    expect(rawErrorCb.headers.location).toBe('http://localhost:3000/#/integrations?github_error=oauth_failed');
+
+    const logoutRes = await request(app).post('/api/auth/logout');
+    expect(logoutRes.status).toBe(200);
+    const clearedCookies = logoutRes.headers['set-cookie'] as string[];
+    expect(clearedCookies.some((c) => c.startsWith('devflow_oauth_state=;'))).toBe(true);
+  });
 });

@@ -100,11 +100,13 @@ GeminiProvider.prototype.generateChatReply = function (params) {
   return origGenerateChatReply.call(this, params);
 };
 
-// Block unexpected external network calls; service local OAuth token/user fixture URLs only for GitHub OAuth callback verification.
+// Block unexpected external network calls; service local OAuth token/user and public metadata fixture URLs only.
 let externalProviderCalls = 0;
-global.fetch = async (input) => {
+let lastPublicFetchAuthHeader = null;
+let publicSyncRev = 0;
+global.fetch = async (input, init) => {
   const url = String(input);
-    if (url === 'https://github.com/login/oauth/access_token') {
+  if (url === 'https://github.com/login/oauth/access_token') {
     return {
       ok: true,
       status: 200,
@@ -128,6 +130,58 @@ global.fetch = async (input) => {
         avatar_url: `https://avatars.githubusercontent.com/u/${fixtureGithubId}?v=4`,
       }),
     };
+  }
+  if (url === 'https://api.github.com/repos/octo-local-dev/secret-private') {
+    lastPublicFetchAuthHeader = new Headers(init?.headers).get('Authorization');
+    return new Response(JSON.stringify({ message: 'Not Found' }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+  if (url === 'https://api.github.com/repos/octo-local-dev/public-notes') {
+    lastPublicFetchAuthHeader = new Headers(init?.headers).get('Authorization');
+    return new Response(
+      JSON.stringify({
+        id: 901234,
+        name: 'public-notes',
+        full_name: 'octo-local-dev/public-notes',
+        private: false,
+        default_branch: 'main',
+        html_url: 'https://github.com/octo-local-dev/public-notes',
+        description: 'Public fixture repository',
+        language: 'TypeScript',
+        open_issues_count: 0,
+        pushed_at: '2026-12-10T10:00:00Z',
+        owner: { login: 'octo-local-dev' },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  }
+  if (url.startsWith('https://api.github.com/repos/octo-local-dev/public-notes/commits?')) {
+    publicSyncRev++;
+    return new Response(
+      JSON.stringify([
+        {
+          sha: `abcdef123456789000000000000000000000000${publicSyncRev}`,
+          html_url: 'https://github.com/octo-local-dev/public-notes/commit/abcdef1',
+          commit: { message: `Public fixture commit #${publicSyncRev}`, author: { name: 'Octo', date: '2026-12-10T10:00:00Z' } },
+          author: { login: 'octo-local-dev', avatar_url: null },
+        },
+      ]),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  }
+  if (url.startsWith('https://api.github.com/repos/octo-local-dev/public-notes/commits/')) {
+    return new Response(JSON.stringify({ stats: { additions: 3, deletions: 1 }, files: [] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  }
+  if (
+    url.startsWith('https://api.github.com/repos/octo-local-dev/public-notes/pulls?') ||
+    url.startsWith('https://api.github.com/repos/octo-local-dev/public-notes/issues?')
+  ) {
+    return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } });
   }
   externalProviderCalls++;
   throw new Error('Unexpected external provider call: ' + url);
@@ -252,10 +306,11 @@ async function createSignedUpUser(browser, role, name) {
     // 1. Offline mode (no GitHub / Gemini credentials) checks honest unconfigured states and exits cleanly
     if (offlineMode) {
       await devA.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
-      await devA.page.getByText('App not installed · No repositories linked').waitFor();
-      await devA.page.getByText(/Personal GitHub OAuth is not configured/i).waitFor();
-      await devA.page.getByText(/GitHub App setup is unavailable/i).waitFor();
-      await devA.page.getByText('Ask your administrator to check GitHub access.').waitFor();
+      await devA.page.getByText(/GitHub sign-in isn’t configured/i).first().waitFor();
+      assert.equal(await devA.page.getByRole('button', { name: 'Connect GitHub' }).count(), 0);
+      assert.equal(await devA.page.getByRole('button', { name: /Install GitHub App/i }).count(), 0);
+      const bodyText = await devA.page.locator('body').innerText();
+      assert(!bodyText.includes('GITHUB_CLIENT_ID') && !bodyText.includes('GITHUB_CLIENT_SECRET'));
       await devA.page.getByRole('button', { name: 'AI summaries' }).click();
       await devA.page.getByText('App-managed key not configured (gemini-3.5-flash)').waitFor();
       await devA.page.getByRole('link', { name: 'Open AI chat' }).click();
@@ -291,24 +346,30 @@ async function createSignedUpUser(browser, role, name) {
       return;
     }
 
-    // 3. Default BYOK + Direct GitHub Authorization WITHOUT a DevFlow project
+    // 3. Default BYOK + Direct GitHub Connection WITHOUT a DevFlow project + Separate Public Repo Linking
     await devA.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
-    await devA.page.getByText('App not installed · No repositories linked').waitFor();
-    await devA.page.getByText('1. Account authorization').waitFor();
-    await devA.page.getByRole('button', { name: 'Connect GitHub' }).waitFor();
-    await devA.page.getByRole('button', { name: 'Authorize GitHub' }).waitFor();
+    await devA.page.getByText('Not connected · No repositories linked').waitFor();
+    await devA.page.getByText('1. Account connection').waitFor();
+    assert.equal(await devA.page.getByRole('button', { name: /Install GitHub App/i }).count(), 0);
+    await devA.page.getByRole('button', { name: 'Connect GitHub' }).first().waitFor();
 
     // Verify canceled consent renders honest alert without saving credentials
     await devA.page.goto(origin + '/#/integrations?github_error=access_denied', { waitUntil: 'networkidle' });
     await devA.page.getByText('GitHub authorization was canceled. No credentials were saved.').waitFor();
 
-    // Intercept redirect to github.com/login/oauth/authorize when clicking "Authorize GitHub"
+    // Verify expired/invalid callback state redirects safely with error alert without linking
+    await devA.page.goto(`${origin}/api/auth/github/callback?code=bad&state=expired-or-invalid-state`, {
+      waitUntil: 'networkidle',
+    });
+    await devA.page.getByText(/GitHub authorization expired or did not match your signed-in session/i).waitFor();
+
+    // Intercept redirect to github.com/login/oauth/authorize when clicking main "Connect GitHub" action
     let interceptedOAuthUrl = null;
     await devA.page.route('https://github.com/**', async (route) => {
       interceptedOAuthUrl = route.request().url();
       await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Local GitHub Mock Consent</body></html>' });
     });
-    await devA.page.getByRole('button', { name: 'Authorize GitHub' }).click();
+    await devA.page.locator('#github-panel').getByRole('button', { name: 'Connect GitHub' }).click();
     await devA.page.waitForFunction(() => location.hostname === 'github.com');
     assert(interceptedOAuthUrl && interceptedOAuthUrl.startsWith('https://github.com/login/oauth/authorize'));
     const parsedAuthorize = new URL(interceptedOAuthUrl);
@@ -323,14 +384,78 @@ async function createSignedUpUser(browser, role, name) {
       { waitUntil: 'networkidle' }
     );
     assert.match(devA.page.url(), /#\/integrations\?github=connected/);
-    await devA.page.getByText(/Authorized as @octo-local-dev/).waitFor();
-    await devA.page.getByText(/identity only · no broad repo access/).waitFor();
-    await devA.page.getByText('Your GitHub access is ready. Create or join a project').waitFor();
+    await devA.page.getByText(/Connected as @octo-local-dev/).first().waitFor();
+    const devARow = await prisma.user.findUniqueOrThrow({ where: { id: devA.id } });
+    assert.equal(devARow.githubAccessToken, null);
+    assert.equal(devARow.githubScopes, 'read:user user:email');
 
-    // Account isolation: Dev B must NOT see Dev A's GitHub authorization
+    // Account isolation & Duplicate GitHub identity rejection on Dev B
     await devB.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
-    await devB.page.getByRole('button', { name: 'Authorize GitHub' }).waitFor();
     assert.equal(await devB.page.getByText('@octo-local-dev').count(), 0);
+    let devBOAuthUrl = null;
+    await devB.page.route('https://github.com/**', async (route) => {
+      devBOAuthUrl = route.request().url();
+      await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Dev B Consent</body></html>' });
+    });
+    await devB.page.locator('#github-panel').getByRole('button', { name: 'Connect GitHub' }).click();
+    await devB.page.waitForFunction(() => location.hostname === 'github.com');
+    const devBState = new URL(devBOAuthUrl).searchParams.get('state');
+    await devB.page.unroute('https://github.com/**');
+    await devB.page.goto(
+      `${origin}/api/auth/github/callback?code=local_fixture_dup&state=${encodeURIComponent(devBState)}`,
+      { waitUntil: 'networkidle' }
+    );
+    await devB.page.getByText(/already connected to a different DevFlow user/i).waitFor();
+    const devBRow = await prisma.user.findUniqueOrThrow({ where: { id: devB.id } });
+    assert.equal(devBRow.githubId, null);
+
+    // Public vs. Private repository linking on an eligible Dev A project (without GitHub App or OAuth repo scope)
+    const soloProject = await prisma.project.create({
+      data: {
+        title: 'Public Notes Personal Project',
+        status: 'ACTIVE',
+        createdById: devA.id,
+        members: { create: { userId: devA.id, role: 'OWNER' } },
+      },
+    });
+    await devA.page.reload({ waitUntil: 'networkidle' });
+    await devA.page.locator('#connection-public-project').selectOption(soloProject.id);
+    await devA.page.locator('#connection-public-repo').fill('octo-local-dev/secret-private');
+    await devA.page.locator('#github-panel').getByRole('button', { name: 'Link a public repository' }).click();
+    await devA.page.getByText(/not found or is not publicly accessible/i).first().waitFor();
+    assert.equal(lastPublicFetchAuthHeader, null);
+    assert.equal((await prisma.project.findUniqueOrThrow({ where: { id: soloProject.id } })).githubRepoName, null);
+
+    await devA.page.locator('#connection-public-repo').fill('octo-local-dev/public-notes');
+    await devA.page.locator('#github-panel').getByRole('button', { name: 'Link a public repository' }).click();
+    await devA.page.getByText('Public metadata link · Ownership not verified').waitFor();
+    assert.equal(lastPublicFetchAuthHeader, null);
+    const linkedSolo = await prisma.project.findUniqueOrThrow({ where: { id: soloProject.id } });
+    assert.equal(linkedSolo.githubRepoName, 'public-notes');
+    assert.equal(linkedSolo.githubVisibility, 'public');
+    assert.equal(linkedSolo.githubInstallationRecordId, null);
+    await devA.page.getByRole('button', { name: 'Sync' }).click();
+    await devA.page.getByText(/Last successful sync/i).waitFor();
+
+    // Public link alone must NOT grant client approval or invoice preview eligibility on a planning milestone
+    const soloMilestone = await prisma.milestone.create({
+      data: {
+        projectId: soloProject.id,
+        title: 'Public Repo Planning Item',
+        requirements: ['Verify public metadata boundary'],
+        paymentAmount: 0,
+        currency: 'USD',
+        status: 'PENDING',
+      },
+    });
+    const previewAttempt = await devA.page.evaluate(async (msId) => {
+      const ref = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' }).then((r) => r.json());
+      const res = await fetch('/api/milestones/' + msId + '/preview', {
+        headers: { Authorization: 'Bearer ' + ref.accessToken },
+      });
+      return res.status;
+    }, soloMilestone.id);
+    assert.equal(previewAttempt, 409);
 
     // 2. Gemini Integrations Setup + Session-Only BYOK Fallback + AI Chat
     const secretSessionKey = 'AIzaSyLocalSessionTestKey000123456789';

@@ -180,12 +180,12 @@ async function verify(browser, client, dev, atlas) {
     assert.equal(await link(page,'Preview invoice').count(), 0);
   };
 
-  await includes(c, 'App not installed · No repositories linked');
-  await includes(c, 'A project developer can link repositories.');
+  await includes(c, 'No repositories linked');
+  await includes(c, 'A project developer can connect GitHub and link repositories.');
   await includes(c, 'Invoice sending disabled');
   await emptyPreview(c);
   assert.equal(await button(c,'Connect GitHub').count(), 0);
-  assert.equal(await button(c,'Link a repository').count(), 0);
+  assert.equal(await button(c,'Link a public repository').count(), 0);
   await button(c, 'PayPal').press('Enter');
   assert(await button(c,'PayPal').evaluate(el => el.matches(':focus-visible')));
   await includes(c, configured ? 'Configured but unverified' : 'Not configured');
@@ -235,7 +235,7 @@ async function verify(browser, client, dev, atlas) {
   assert.equal(await button(other,'Export metrics').count(), 0);
   assert.equal(await other.getByRole('link',{name:'View projects'}).getAttribute('href'), '#/projects');
   await failure(c, integrations, 'connections', 'integrations');
-  await includes(c, 'App not installed · No repositories linked');
+  await includes(c, 'No repositories linked');
   await link(c,'Preview invoice').waitFor();
   await c.route('**/api/milestones/*/preview', route => route.fulfill({status:503,json:{}}), {times:1});
   await button(c,'Refresh').click();
@@ -248,7 +248,7 @@ async function verify(browser, client, dev, atlas) {
     authorizedRepos:{create:{githubRepoId:42,fullName:'example/atlas'}},
   }});
   await open(a,integrations);
-  await includes(a,'App installed · No repositories linked');
+  await includes(a, configured ? 'Not connected · No repositories linked' : 'GitHub sign-in isn’t configured · No repositories linked');
   await checkPreview(a);
   await a.setViewportSize({width:390,height:844});
   await open(a,integrations);
@@ -267,46 +267,42 @@ async function verify(browser, client, dev, atlas) {
       assert.deepEqual([id,owner,name],[installation.installationId,repo.owner,repo.name]);
       return repo;
     };
-    await button(a,'Link a repository').press('Enter');
-    const picker = a.getByRole('combobox',{name:'Project',exact:true});
+    await button(a,'GitHub').press('Enter');
+    await a.locator('#github-panel .connection-access summary').click();
+    const picker = a.getByRole('combobox',{name:'Project',exact:true}).nth(1);
     await picker.waitFor();
-    await a.waitForFunction(() => document.activeElement.id === 'connection-project');
-    await a.keyboard.press('Escape');
-    assert(await button(a,'GitHub').evaluate(el=>el===document.activeElement));
-    await button(a,'Link a repository').click();
     await picker.selectOption(atlas.id);
     await button(a,'Load repositories').click();
     await a.locator('#connection-repo').selectOption('example/atlas');
     await button(a,'Link repository').click();
-    await includes(a,'App installed · 1 linked repository');
+    await includes(a,'Not connected · 1 linked repository');
     const saved = await prisma.project.findUniqueOrThrow({where:{id:atlas.id}});
     assert.equal(saved.githubInstallationRecordId,installation.id);
     assert.equal(saved.githubSyncStatus,'PENDING');
-    await button(a,'View repositories').click();
     await includes(a,'example/atlas');
     assert.equal(await a.locator('.connection-repo time').count(),0);
     await link(a,'View project').click();
     await a.getByRole('heading',{name:'Atlas Storefront',exact:true}).waitFor();
   } else {
-    await includes(a,'Ask your administrator to check GitHub access.');
-    assert.equal(await button(a,'Link a repository').count(),0);
+    await includes(a,'GitHub sign-in isn’t configured');
+    assert.equal(await button(a,'Connect GitHub').count(),0);
   }
   const sync = new Date('2026-02-12T15:20:00Z');
   await prisma.project.update({where:{id:atlas.id}, data:{
     githubRepoOwner:'example', githubRepoName:'atlas', githubSyncedAt:sync, githubSyncStatus:'SYNCED',
   }});
   await open(c,integrations,'light');
-  await includes(c, 'App not installed · 1 linked repository');
-  await button(c,'View repositories').click();
+  await includes(c, '1 linked repository');
+  await button(c,'GitHub').click();
   await includes(c, 'example/atlas');
   assert.equal(await c.locator('.connection-repo time').getAttribute('datetime'),sync.toISOString());
   await shots(c, 'repositories-light');
   await open(a, integrations);
-  await includes(a,'App installed · 1 linked repository');
-  await button(a,'View repositories').click();
+  await includes(a, configured ? 'Not connected · 1 linked repository' : 'GitHub sign-in isn’t configured · 1 linked repository');
+  await button(a,'GitHub').click();
   await includes(a, 'example/atlas');
   await open(other, integrations);
-  await includes(other,'App not installed · No repositories linked');
+  await includes(other, configured ? 'Not connected · No repositories linked' : 'GitHub sign-in isn’t configured · No repositories linked');
   await emptyPreview(other);
   assert(!(await other.locator('main').innerText()).includes('example/atlas'));
   await prisma.project.update({where:{id:atlas.id}, data:{githubSyncStatus:'PENDING', githubRepoName:'replacement'}});
@@ -326,7 +322,7 @@ async function verify(browser, client, dev, atlas) {
   await other.keyboard.press('Escape');
   await button(other,'GitHub').press('Enter');
   assert.equal(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  assert.equal(await button(other,'Connect GitHub').count(), configured ? 1 : 0);
+  assert.equal(await other.getByRole('button', { name: 'Connect GitHub', exact: true }).count(), configured ? 1 : 0);
   await prisma.milestone.updateMany({
     where:{projectId:atlas.id}, data:{createdAt:new Date(Date.now() - 120 * 86400000)},
   });
@@ -346,8 +342,8 @@ async function verify(browser, client, dev, atlas) {
   await includes(c,'Not sent');
   if (configured) {
     // Deny setup locally before any redirect. The UI must report the error.
-    await other.route('**/api/github/app/install', route => route.fulfill({status:503,json:{}}));
-    await button(other,'Connect GitHub').click();
+    await other.route('**/api/github/oauth/connect', route => route.fulfill({status:503,json:{}}));
+    await other.locator('.connection-github .connection-info').getByRole('button',{name:'Connect GitHub',exact:true}).click();
     await includes(other,'Couldn’t start GitHub setup. Try again.');
     // Personal authorization links through the existing project drawer.
     await prisma.project.create({data:{title:'Solo Studio',createdById:outsider.id,
@@ -361,8 +357,7 @@ async function verify(browser, client, dev, atlas) {
     await other.route('**/api/github/repos*', route => route.fulfill({json:{repositories:[]}}));
     await other.setViewportSize({width:1440,height:900});
     await button(other,'Refresh').click();
-    await link(other,'Link a repository').click();
-    await other.waitForURL('**/#/repository-projects');
+    await other.goto(origin + '/#/repository-projects', {waitUntil:'networkidle'});
     await other.getByText('Solo Studio',{exact:true}).first().click();
     await includes(other,'GitHub Repository Binding & Sync');
     await other.getByPlaceholder('owner/repository').first().waitFor();

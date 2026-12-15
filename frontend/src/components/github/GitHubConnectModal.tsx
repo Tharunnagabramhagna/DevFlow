@@ -132,11 +132,9 @@ export const GitHubConnectModal: React.FC<GitHubConnectModalProps> = ({
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-200">
               <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <p className="font-semibold text-amber-100">GitHub OAuth credentials not configured</p>
+                <p className="font-semibold text-amber-100">GitHub sign-in isn’t configured yet</p>
                 <p className="text-amber-200/80 mt-0.5">
-                  Add <code className="font-mono">GITHUB_CLIENT_ID</code> and{' '}
-                  <code className="font-mono">GITHUB_CLIENT_SECRET</code> to your root{' '}
-                  <code className="font-mono">.env</code> file to enable OAuth authorization, or skip for now.
+                  Ask your workspace administrator to finish GitHub OAuth setup on the server, or skip for now.
                 </p>
               </div>
             </div>

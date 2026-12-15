@@ -920,6 +920,34 @@ export const devFlowApi = {
   },
 
   /**
+   * Link a public GitHub repository ("owner/repo") to an eligible project using public metadata only
+   */
+  async connectPublicProjectRepo(projectId: string, repoFullName: string): Promise<ProjectGitHubActivity> {
+    const { isGuest, token } = getSessionContext();
+    if (isGuest || !token) {
+      throw new Error('Authentication required to link a public repository.');
+    }
+
+    const res = await fetch(`${BASE_URL}/github/projects/${projectId}/connect-public`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ repoFullName }),
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (res.ok) {
+      return (await res.json()) as ProjectGitHubActivity;
+    }
+
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(
+      err?.error?.message || 'Failed to link public GitHub repository.'
+    ) as Error & { code?: string };
+    error.code = err?.error?.code;
+    throw error;
+  },
+
+  /**
    * Force or trigger GitHub repository activity synchronization for a project
    */
   async syncProjectRepo(projectId: string, force = true): Promise<ProjectGitHubActivity> {

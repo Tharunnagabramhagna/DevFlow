@@ -263,11 +263,11 @@ export const DashboardPage: React.FC = () => {
         github_account_in_use:
           'This GitHub account is already linked to a different DevFlow user.',
         github_not_configured:
-          'GitHub OAuth is not configured on the server (.env GITHUB_CLIENT_ID / SECRET missing).',
+          "GitHub sign-in isn’t configured on this server.",
       };
       setOauthBanner({
         type: 'error',
-        message: errorMessages[ghError] || `GitHub connection failed: ${ghError}`,
+        message: errorMessages[ghError] || 'GitHub connection could not be completed. Try again.',
       });
       navigate(location.pathname, { replace: true });
     }

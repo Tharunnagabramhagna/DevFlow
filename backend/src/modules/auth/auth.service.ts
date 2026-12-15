@@ -434,7 +434,7 @@ export class AuthService {
       throw new AppError(
         503,
         'GITHUB_NOT_CONFIGURED',
-        'GitHub OAuth is not configured on this server. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in backend environment settings.'
+        "GitHub sign-in isn't configured on this server."
       );
     }
 
@@ -481,6 +481,11 @@ export class AuthService {
     | { action: 'REDIRECT'; redirectUrl: string }
   > {
     if (oauthError) {
+      const safeOAuthError = ['access_denied', 'canceled', 'temporarily_unavailable', 'server_error'].includes(
+        oauthError
+      )
+        ? oauthError
+        : 'oauth_failed';
       let safeReturnPath = '/dashboard';
       let purpose = 'LOGIN';
       if (state) {
@@ -507,12 +512,12 @@ export class AuthService {
       if (isConnectFlow) {
         return {
           action: 'REDIRECT',
-          redirectUrl: `${env.CLIENT_URL}/#${safeReturnPath}?github_error=${encodeURIComponent(oauthError)}`,
+          redirectUrl: `${env.CLIENT_URL}/#${safeReturnPath}?github_error=${encodeURIComponent(safeOAuthError)}`,
         };
       }
       return {
         action: 'REDIRECT',
-        redirectUrl: `${env.CLIENT_URL}/#/login?oauth_error=${encodeURIComponent(oauthError)}`,
+        redirectUrl: `${env.CLIENT_URL}/#/login?oauth_error=${encodeURIComponent(safeOAuthError)}`,
       };
     }
 
@@ -584,7 +589,11 @@ export class AuthService {
       error?: string;
     };
     if (!tokenData.access_token) {
-      throw new BadRequestError(tokenData.error || 'GitHub did not return an access token');
+      throw new BadRequestError(
+        tokenData.error === 'access_denied'
+          ? 'GitHub authorization was canceled.'
+          : 'GitHub authorization could not be completed.'
+      );
     }
 
     const githubAccessToken = tokenData.access_token;

@@ -45,7 +45,7 @@ function validConnections({ github, paypal, ai, gemini }: Connections) {
     Array.isArray(github.projects) && github.projects.every(p =>
       p.id && p.title && (p.repository === null || typeof p.repository === 'string') &&
       (p.syncedAt === null || Number.isFinite(Date.parse(p.syncedAt))) &&
-      typeof p.canManage === 'boolean' && [null, 'app', 'oauth'].includes(p.syncMethod));
+      typeof p.canManage === 'boolean' && [null, 'app', 'oauth', 'public'].includes(p.syncMethod));
 }
 
 type ServiceId = 'github' | 'paypal' | 'ai';
@@ -431,7 +431,9 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
   function showGitHub() {
     setSelected('github');
     requestAnimationFrame(() => {
-      const target = document.querySelector<HTMLElement>('#github-panel .connection-repo a, #connection-project');
+      const target = document.querySelector<HTMLElement>(
+        '#github-panel #connection-public-project, #github-panel .connection-repo a, #github-panel #connection-project'
+      );
       target?.focus();
       target?.scrollIntoView({ block: 'nearest' });
     });
@@ -464,19 +466,36 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
   }
 
   const provider = { configured: 'Provider configured', simulation: 'Simulation mode', disabled: 'Remote provider disabled' };
-  const githubAction = access.linked.length || (access.canLink && access.app) ? (
-    <button className="connection-action" onClick={showGitHub}>
-      {access.linked.length ? 'View repositories' : 'Link a repository'} <ArrowRight />
-    </button>
-  ) : access.canLink ? (
-    <Link className="connection-action" to="/repository-projects">Link a repository <ArrowRight /></Link>
+  const githubAction = !isDeveloper ? (
+    <p>{access.guidance}</p>
   ) : access.canConnect ? (
     <ConnectGitHub
       github={github}
-      mode={access.canInstallApp ? 'app' : 'oauth'}
+      mode="oauth"
       label={github.oauthReauthRequired ? 'Reconnect GitHub' : 'Connect GitHub'}
     />
-  ) : <p>{access.guidance}</p>;
+  ) : !github.oauthConfigured ? (
+    <>
+      <p>{access.guidance}</p>
+      {access.canLinkPublic && (
+        <button type="button" className="connection-action" onClick={showGitHub}>
+          Link a public repository <ArrowRight />
+        </button>
+      )}
+    </>
+  ) : access.linked.length ? (
+    <button type="button" className="connection-action" onClick={showGitHub}>
+      View repositories <ArrowRight />
+    </button>
+  ) : access.canLinkPublic ? (
+    <button type="button" className="connection-action" onClick={showGitHub}>
+      Link a public repository <ArrowRight />
+    </button>
+  ) : (
+    <Link className="connection-action" to="/repository-projects">
+      Create a personal project <ArrowRight />
+    </Link>
+  );
 
   const paypalStatusLabel =
     paypalSetup?.label ||
@@ -568,8 +587,14 @@ function githubBannerText(search: string): { kind: 'error' | 'status'; text: str
     if (error === 'access_denied' || error === 'canceled') {
       return { kind: 'error', text: 'GitHub authorization was canceled. No credentials were saved.' };
     }
-    if (error === 'session_mismatch' || error === 'invalid_state') {
+    if (error === 'session_mismatch' || error === 'invalid_state' || error === 'UNAUTHORIZED') {
       return { kind: 'error', text: 'GitHub authorization expired or did not match your signed-in session. Try again below.' };
+    }
+    if (error === 'github_account_in_use') {
+      return { kind: 'error', text: 'That GitHub account is already connected to a different DevFlow user. No changes were saved.' };
+    }
+    if (error === 'github_not_configured' || error === 'GITHUB_NOT_CONFIGURED') {
+      return { kind: 'error', text: 'GitHub sign-in isn’t configured on this server yet.' };
     }
     if (error === 'missing_repo_scope') {
       return { kind: 'error', text: 'GitHub login did not grant repository access. Authorize repository access via GitHub below.' };
@@ -581,7 +606,7 @@ function githubBannerText(search: string): { kind: 'error' | 'status'; text: str
   }
   const gh = params.get('github');
   if (gh === 'connected') {
-    return { kind: 'status', text: 'GitHub account authorized. Install the GitHub App below to choose repositories if needed.' };
+    return { kind: 'status', text: 'GitHub account connected. You can link a public repository to an eligible project below.' };
   }
   const appState = params.get('github_app');
   if (appState === 'connected') {

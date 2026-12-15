@@ -483,7 +483,7 @@ telemetryRouter.get('/connections', authenticate, requireNonGuest, async (req, r
         select: {
           id: true, title: true, githubRepoName: true, githubRepoOwner: true,
           githubSyncedAt: true, githubSyncStatus: true, githubInstallationRecordId: true,
-          createdById: true, leadDeveloperId: true, clientId: true, budget: true,
+          createdById: true, leadDeveloperId: true, clientId: true, budget: true, githubVisibility: true,
           members: { where: { userId }, select: { role: true } },
         },
       }),
@@ -542,15 +542,16 @@ telemetryRouter.get('/connections', authenticate, requireNonGuest, async (req, r
         oauthRepoAccess,
         oauthUsername: oauthLinked || oauthReauthRequired ? oauthUsername : null,
         oauthReauthRequired,
-        oauthConfigured: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_CALLBACK_URL),
+        oauthConfigured: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
         projects: projects.map(p => ({
           id: p.id, title: p.title, personal: isPersonalProject(p),
           repository: p.githubRepoOwner && p.githubRepoName ? p.githubRepoOwner + '/' + p.githubRepoName : null,
+          visibility: p.githubVisibility ?? null,
           // A relink may leave an older repository's sync date on the project.
           syncedAt: p.githubSyncStatus === 'SYNCED' && p.githubRepoOwner && p.githubRepoName ? p.githubSyncedAt : null,
           syncMethod: p.githubInstallationRecordId
             ? (appConfigured && p.githubInstallationRecordId === active?.id ? 'app' : null)
-            : (oauthRepoAccess ? 'oauth' : null),
+            : (oauthRepoAccess ? 'oauth' : (p.githubVisibility === 'public' && p.githubRepoOwner && p.githubRepoName ? 'public' : null)),
           canManage: developer && (role === Role.ADMIN || p.createdById === userId || p.leadDeveloperId === userId ||
             p.members.some(m => ['LEAD_DEVELOPER', 'MEMBER', 'OWNER'].includes(m.role))),
         })),

@@ -157,6 +157,26 @@ githubRouter.post('/projects/:projectId/connect', authenticate, requireNonGuest,
   }
 });
 
+// POST /api/github/projects/:projectId/connect-public — Bind a public GitHub repository using public metadata only (no ownership claim)
+githubRouter.post('/projects/:projectId/connect-public', authenticate, requireNonGuest, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const user = assertVerifiedUser(req);
+    const projectId = req.params.projectId;
+    const { repoFullName, owner, repo } = (req.body || {}) as {
+      repoFullName?: string;
+      owner?: string;
+      repo?: string;
+    };
+    if (!repoFullName && (!owner || !repo)) {
+      throw new BadRequestError('Provide either repoFullName ("owner/repo") or both owner and repo.');
+    }
+    const result = await githubService.connectPublicProjectRepo(projectId, user, { repoFullName, owner, repo });
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 // POST /api/github/projects/:projectId/sync — Sync real commits, PRs, and issues from GitHub for a linked project
 githubRouter.post('/projects/:projectId/sync', authenticate, requireNonGuest, async (req: Request, res: Response, next: NextFunction) => {
   try {

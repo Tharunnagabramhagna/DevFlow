@@ -815,6 +815,10 @@ Use appropriate development credentials for GitHub, the configured AI provider, 
 
 Server-side environment files are loaded in priority order by `backend/src/config/env.ts`: `backend/.env` first, then root `.env` (using placeholders from `.env.example`; never commit real credentials). Restart the backend (`npm run dev`) after editing `.env` values.
 
+- **GitHub OAuth (Account Connection)**:
+  - Required server environment variables (placed in `backend/.env` or root `.env`; never exposed to regular users): `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and optional `GITHUB_CALLBACK_URL`.
+  - Exact verified OAuth callback URL (`backend/src/modules/auth/auth.routes.ts` & `backend/src/modules/auth/auth.service.ts`): `http://localhost:3000/api/auth/github/callback` (default `${CLIENT_URL}/api/auth/github/callback` routed through Vite's `/api` proxy in `frontend/vite.config.ts` to backend port `3001`, or set `GITHUB_CALLBACK_URL` explicitly if targeting another origin).
+  - Account connection (`Connect GitHub`) requests identity-only scopes (`read:user user:email`), stores no broad `repo` OAuth token, and stays independent from project linking and GitHub App installations.
 - **PayPal Sandbox (Admin-verified preview only; invoice dispatch remains disabled)**:
   - Create a Sandbox REST app in the [PayPal Developer Sandbox Dashboard](https://developer.paypal.com/dashboard/applications/sandbox).
   - Set placeholders on the server: `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_BASE_URL=https://api-m.sandbox.paypal.com`, and optional `PAYPAL_WEBHOOK_ID`.

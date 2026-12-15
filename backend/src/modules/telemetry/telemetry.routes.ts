@@ -409,8 +409,11 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
           authorizedRepoCount: appInstallationRow ? (appInstallationRow._count?.authorizedRepos ?? 0) : 0,
         },
         paypal: {
-          configured: Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET),
-          mode: env.PAYPAL_BASE_URL.includes('sandbox') ? 'sandbox' : 'live',
+          configured: paypalService.isConfigured() || paypalService.isSimulationEnabled(),
+          mode: paypalService.isConfigured()
+            ? (env.PAYPAL_BASE_URL.includes('sandbox') ? 'sandbox' : 'live')
+            : (paypalService.isSimulationEnabled() ? 'sandbox-simulated' : 'unconfigured'),
+          simulated: paypalService.isSimulationEnabled(),
         },
         ai: {
           provider: env.AI_PROVIDER,

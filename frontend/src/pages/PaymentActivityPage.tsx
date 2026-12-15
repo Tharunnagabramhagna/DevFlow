@@ -283,7 +283,11 @@ export const PaymentActivityPage: React.FC = () => {
           client: parentProj?.clientName || 'Client',
           amount: Number(invoice.amount || milestone.amount || 0),
           paymentDate: refDate ? new Date(refDate).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }) : '—',
-          paymentMethod: finRes.paypalConfigured ? `PayPal (${finRes.paypalMode})` : 'PayPal (Not Configured)',
+          paymentMethod: finRes.paypalConfigured
+            ? finRes.paypalMode === 'sandbox-simulated'
+              ? 'PayPal Sandbox Simulator'
+              : `PayPal (${finRes.paypalMode})`
+            : 'PayPal (Not Configured)',
           status: mappedStatus,
           paypalReference: invoice.paypalInvoiceId || invoice.id,
           webhookTimestamp: invoice.paidAt ? new Date(invoice.paidAt).toUTCString() : 'Awaiting Settlement',

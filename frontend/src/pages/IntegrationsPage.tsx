@@ -325,15 +325,26 @@ function PayPalPanel({
       <div className="connection-stack">
         <h3>PayPal Sandbox setup</h3>
         <p className="connection-lock">
-          <LockKeyhole size={15} aria-hidden="true" /> Invoice sending disabled across every workspace state
+          <LockKeyhole size={15} aria-hidden="true" />{' '}
+          {paypalSetup?.simulated
+            ? 'Built-in PayPal Sandbox Simulator active across invoices & checkout'
+            : 'Invoice sending disabled across every workspace state'}
         </p>
         <dl>
-          <div><dt>Setup status</dt><dd>{statusLabel}</dd></div>
+          <div><dt>Setup status</dt><dd>{paypalSetup?.simulated ? 'Sandbox Simulator Active' : statusLabel}</dd></div>
           {paypalSetup?.verifiedAt && (
             <div><dt>Last verified</dt><dd>{new Date(paypalSetup.verifiedAt).toLocaleString()}</dd></div>
           )}
-          <div><dt>Mode restriction</dt><dd>Sandbox preview &amp; verification only</dd></div>
+          <div>
+            <dt>Mode restriction</dt>
+            <dd>{paypalSetup?.simulated ? 'Simulated Sandbox Checkout, Captures & Refunds' : 'Sandbox preview & verification only'}</dd>
+          </div>
         </dl>
+        {paypalSetup?.simulated && (
+          <Link className="connection-action" to="/invoices">
+            Open Sandbox Invoices &amp; Checkout <ArrowRight />
+          </Link>
+        )}
 
         {testNotice && (
           <p className="connection-inline-status" role="status">

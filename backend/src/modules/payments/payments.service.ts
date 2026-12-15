@@ -1,8 +1,10 @@
-import { Prisma, Payment, PaymentStatus, PaymentPayoutStatus, CaptureStatus, RefundStatus, CaptureFeeStatus, RefundFeeReversalStatus, Role, ActivityAction, NotificationType } from '@prisma/client';
+import crypto from 'crypto';
+import { Prisma, Payment, PaymentStatus, PaymentPayoutStatus, CaptureStatus, RefundStatus, CaptureFeeStatus, RefundFeeReversalStatus, ProjectMemberRole, Role, ActivityAction, NotificationType } from '@prisma/client';
 import { prisma } from '../../config/database';
+import { env } from '../../config/env';
 import { activityService } from '../../services/activity.service';
 import { notificationService } from '../../services/notification.service';
-import { BadRequestError, NotFoundError, ForbiddenError } from '../../utils/errors';
+import { BadRequestError, NotFoundError, ForbiddenError, ConflictError } from '../../utils/errors';
 import { CreateInvoiceInput, CreateRefundInput, PaymentQueryInput } from './payments.schema';
 import logger from '../../utils/logger';
 
@@ -92,9 +94,192 @@ export class PaymentsService {
     });
   }
 
-  // This release supports read-only previews only, including for internal callers.
-  async createInvoice(_actorId: string, _input: CreateInvoiceInput, _actorRole?: Role): Promise<never> {
-    throw new ForbiddenError('Invoice dispatch is disabled. Use the internal preview.', undefined, 'DISPATCH_DISABLED');
+  /**
+   * Creates and dispatches a PayPal Sandbox invoice when PAYPAL_SIMULATION_ENABLED=true.
+   * When simulation is disabled, read-only previews are enforced via DISPATCH_DISABLED.
+   */
+  async createInvoice(actorId: string, input: CreateInvoiceInput, actorRole?: Role): Promise<Payment> {
+    if (!env.PAYPAL_SIMULATION_ENABLED) {
+      throw new ForbiddenError('Invoice dispatch is disabled. Use the internal preview.', undefined, 'DISPATCH_DISABLED');
+    }
+
+    if (actorRole === Role.FREELANCER) {
+      throw new ForbiddenError('Only a project client or owner (non-developer) can initiate payment invoicing');
+    }
+
+    const milestone = await prisma.milestone.findUnique({
+      where: { id: input.milestoneId },
+      include: {
+        project: {
+          include: {
+            client: true,
+            leadDeveloper: true,
+            createdBy: true,
+            members: true,
+          },
+        },
+        assignedDeveloper: true,
+      },
+    });
+
+    if (!milestone) {
+      throw new NotFoundError(`Milestone with ID ${input.milestoneId} not found`);
+    }
+
+    const isOwner =
+      milestone.project.createdById === actorId ||
+      milestone.project.members.some((m) => m.userId === actorId && m.role === ProjectMemberRole.OWNER);
+    const isClient =
+      milestone.project.clientId === actorId ||
+      milestone.project.members.some((m) => m.userId === actorId && m.role === ProjectMemberRole.CLIENT);
+    const isLeadDeveloper = Boolean(milestone.project.leadDeveloperId && milestone.project.leadDeveloperId === actorId);
+
+    if (actorRole !== Role.ADMIN && (isLeadDeveloper || (!isOwner && !isClient))) {
+      throw new ForbiddenError('Only a project client or owner can initiate payment invoicing');
+    }
+
+    const activePayment = await prisma.payment.findFirst({
+      where: {
+        milestoneId: milestone.id,
+        status: {
+          in: [
+            PaymentStatus.CREATING,
+            PaymentStatus.DRAFT,
+            PaymentStatus.SCHEDULED,
+            PaymentStatus.SENDING,
+            PaymentStatus.SENT,
+            PaymentStatus.PAID,
+            PaymentStatus.PAYMENT_PENDING,
+            PaymentStatus.PARTIALLY_PAID,
+            PaymentStatus.PARTIALLY_REFUNDED,
+            PaymentStatus.MANUAL_RECONCILIATION_REQUIRED,
+          ],
+        },
+      },
+    });
+
+    if (activePayment) {
+      throw new ConflictError(
+        `An active invoice already exists for this milestone (Status: ${activePayment.status}, Invoice: ${activePayment.paypalInvoiceId || activePayment.referenceId})`
+      );
+    }
+
+    const payerEmail = milestone.project.client?.email || milestone.project.createdBy.email;
+    const beneficiaryEmail =
+      milestone.assignedDeveloper?.email ||
+      milestone.project.leadDeveloper?.email ||
+      milestone.project.createdBy.email;
+
+    const priorPaymentsCount = await prisma.payment.count({
+      where: { milestoneId: milestone.id },
+    });
+    const invoiceVersion = priorPaymentsCount + 1;
+
+    const referenceId = `INV-${milestone.id.slice(0, 8).toUpperCase()}-V${invoiceVersion}`;
+    const idempotencyKey = crypto.randomUUID();
+
+    const initialPayment = await prisma.$transaction(async (tx) => {
+      return await tx.payment.create({
+        data: {
+          milestoneId: milestone.id,
+          createdById: actorId,
+          invoiceVersion,
+          status: PaymentStatus.CREATING,
+          payoutStatus: PaymentPayoutStatus.AWAITING_PAYMENT,
+          snapshotAmount: milestone.paymentAmount,
+          snapshotCurrency: milestone.currency,
+          payerEmail,
+          beneficiaryEmail,
+          idempotencyKey,
+          referenceId,
+        },
+      });
+    });
+
+    let paypalInvoice: any;
+    let paypalInvoiceUrl: string | undefined;
+
+    try {
+      const { paypalService } = await import('../../services/paypal.service');
+      paypalInvoice = await paypalService.createInvoice(
+        {
+          invoiceNumber: referenceId,
+          currency: milestone.currency,
+          recipientEmail: payerEmail,
+          recipientName: milestone.project.client?.name || 'Client',
+          items: [
+            {
+              name: milestone.title,
+              quantity: '1',
+              unit_amount: {
+                currency_code: milestone.currency,
+                value: milestone.paymentAmount.toString(),
+              },
+              description: input.note || milestone.description || undefined,
+            },
+          ],
+          memo: input.memo || `DevFlow Milestone Delivery: ${milestone.title}`,
+        },
+        idempotencyKey
+      );
+
+      const sendResult = await paypalService.sendInvoice(paypalInvoice.id);
+      paypalInvoiceUrl = sendResult.invoiceUrl || paypalInvoice.href;
+    } catch (err: any) {
+      logger.error('Failed to create/send PayPal invoice', { error: err.message, paymentId: initialPayment.id });
+
+      await prisma.payment.update({
+        where: { id: initialPayment.id },
+        data: {
+          status: PaymentStatus.FAILED,
+          errorMessage: err.message,
+        },
+      });
+
+      throw err;
+    }
+
+    return await prisma.$transaction(async (tx) => {
+      const updatedPayment = await tx.payment.update({
+        where: { id: initialPayment.id },
+        data: {
+          status: PaymentStatus.SENT,
+          paypalInvoiceId: paypalInvoice.id,
+          paypalInvoiceUrl,
+        },
+      });
+
+      await activityService.logActivity(
+        {
+          projectId: milestone.projectId,
+          userId: actorId,
+          action: ActivityAction.INVOICE_SENT,
+          entityType: 'PAYMENT',
+          entityId: updatedPayment.id,
+          details: {
+            paypalInvoiceId: paypalInvoice.id,
+            amount: milestone.paymentAmount.toString(),
+            payerEmail,
+          },
+        },
+        tx
+      );
+
+      if (milestone.project.clientId) {
+        await notificationService.sendNotification(
+          {
+            userId: milestone.project.clientId,
+            type: NotificationType.INVOICE_RECEIVED,
+            title: 'Invoice Issued for Milestone',
+            message: `An invoice of $${milestone.paymentAmount} ${milestone.currency} was issued for milestone "${milestone.title}".`,
+            linkUrl: paypalInvoiceUrl,
+          },
+          tx
+        );
+      }
+
+      return updatedPayment;
+    });
   }
 
   /**

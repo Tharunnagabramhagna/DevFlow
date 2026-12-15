@@ -26,6 +26,7 @@ import {
   ArrowRight,
   Clock,
   Download,
+  ExternalLink,
 } from 'lucide-react';
 import { devFlowApi } from '@/services/api';
 import { Milestone, Project } from '@/types';
@@ -62,7 +63,7 @@ export interface UnifiedInvoiceItem {
   amount: number;
   issueDate: string;
   dueDate: string;
-  status: 'Paid' | 'Sent' | 'Pending' | 'Overdue' | 'Draft';
+  status: 'Paid' | 'Sent' | 'Pending' | 'Overdue' | 'Draft' | 'Cancelled' | 'Refunded' | 'Failed';
   referenceNumber: string;
   timelineCreated: string;
   timelineSent: string;
@@ -70,6 +71,10 @@ export interface UnifiedInvoiceItem {
   hostedInvoiceUrl: string;
   notes?: string;
   paypalWebhookEventId?: string;
+  simulated?: boolean;
+  primaryCaptureId?: string;
+  feeAmount?: number;
+  refundedAmount?: number;
 }
 
 export const PaymentsPage: React.FC = () => {
@@ -143,6 +148,9 @@ export const PaymentsPage: React.FC = () => {
   const [isProcessingCheckout, setIsProcessingCheckout] = useState(false);
   const [checkoutStep, setCheckoutStep] = useState<'review' | 'processing' | 'success' | 'error'>('review');
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [sandboxFundingSource, setSandboxFundingSource] = useState<string>('PayPal Sandbox Balance');
+  const [checkoutReceipt, setCheckoutReceipt] = useState<{ captureId?: string; webhookEventId?: string } | null>(null);
+  const [isMutatingInvoice, setIsMutatingInvoice] = useState(false);
 
   // Copy Feedback State
   const [copiedLink, setCopiedLink] = useState(false);
@@ -306,7 +314,27 @@ export const PaymentsPage: React.FC = () => {
                 ? 'Overdue'
                 : invStatus === 'DRAFT'
                   ? 'Draft'
-                  : 'Pending';
+                  : invStatus === 'CANCELLED'
+                    ? 'Cancelled'
+                    : invStatus === 'REFUNDED' || invStatus === 'PARTIALLY_REFUNDED'
+                      ? 'Refunded'
+                      : invStatus === 'FAILED'
+                        ? 'Failed'
+                        : 'Pending';
+
+        const isSimulatedInvoice = Boolean(
+          invoice.simulated ||
+            invoice.paypalInvoiceId?.startsWith('INV2-SBX-') ||
+            invoice.paypalInvoiceId?.startsWith('INV2-MOCK-') ||
+            finRes.paypalMode === 'sandbox-simulated'
+        );
+
+        const hostedInvoiceUrl = isSimulatedInvoice
+          ? `${window.location.origin}/#/paypal-sandbox/invoice/${encodeURIComponent(invoice.paypalInvoiceId || invoice.id)}`
+          : invoice.paypalInvoiceUrl ||
+            (invoice.paypalInvoiceId ? `https://www.sandbox.paypal.com/invoice/p/#${invoice.paypalInvoiceId}` : '');
+
+        const primaryCapture = Array.isArray(invoice.captures) ? invoice.captures[0] : undefined;
 
         return {
           id: invoice.id,
@@ -327,10 +355,20 @@ export const PaymentsPage: React.FC = () => {
           timelineStatus:
             mappedStatus === 'Paid'
               ? `Paid${invoice.paidAt ? ` on ${new Date(invoice.paidAt).toLocaleDateString()}` : ''}`
-              : 'Awaiting Payment',
-          hostedInvoiceUrl: invoice.paypalInvoiceId ? `https://www.sandbox.paypal.com/invoice/p/#${invoice.paypalInvoiceId}` : '',
+              : mappedStatus === 'Refunded'
+                ? 'Refunded via PayPal'
+                : mappedStatus === 'Cancelled'
+                  ? 'Cancelled'
+                  : mappedStatus === 'Failed'
+                    ? 'Payment Declined / Failed'
+                    : 'Awaiting Payment',
+          hostedInvoiceUrl,
           notes: invoice.notes || milestone.description || '',
-          paypalWebhookEventId: invoice.paypalInvoiceId || undefined,
+          paypalWebhookEventId: primaryCapture?.paypalCaptureId || invoice.paypalInvoiceId || undefined,
+          simulated: isSimulatedInvoice,
+          primaryCaptureId: primaryCapture?.id,
+          feeAmount: Number(invoice.feeAmount || 0),
+          refundedAmount: Number(invoice.refundedAmount || 0),
         };
       });
 
@@ -439,10 +477,16 @@ export const PaymentsPage: React.FC = () => {
     }
   };
 
-  // Real PayPal settlement trigger or hosted checkout redirect
-  const handleExecuteSandboxCheckout = async () => {
+  // Real PayPal Sandbox checkout execution (in-app simulator or external PayPal Sandbox)
+  const handleExecuteSandboxCheckout = async (outcome: 'PAID' | 'DENIED' = 'PAID') => {
     if (!selectedInvoice) return;
-    if (selectedInvoice.hostedInvoiceUrl && selectedInvoice.hostedInvoiceUrl.startsWith('http')) {
+
+    const isExternalRealPayPal =
+      !selectedInvoice.simulated &&
+      financials.paypalMode !== 'sandbox-simulated' &&
+      selectedInvoice.hostedInvoiceUrl.includes('sandbox.paypal.com');
+
+    if (isExternalRealPayPal) {
       window.open(selectedInvoice.hostedInvoiceUrl, '_blank', 'noopener,noreferrer');
       setIsCheckoutModalOpen(false);
       return;
@@ -451,21 +495,71 @@ export const PaymentsPage: React.FC = () => {
     setIsProcessingCheckout(true);
     setCheckoutStep('processing');
     setCheckoutError(null);
+    setCheckoutReceipt(null);
     try {
-      await devFlowApi.recordPayPalPaymentEvent(selectedInvoice.id);
+      const res = await devFlowApi.recordPayPalPaymentEvent(selectedInvoice.id, {
+        outcome,
+        fundingSource: sandboxFundingSource,
+        payerEmail: selectedInvoice.clientEmail,
+      });
       await loadInvoices();
-      setCheckoutStep('success');
-      showToast('Payment Recorded', `Verified backend payment recorded for ${selectedInvoice.invoiceNumber}.`, 'success');
+
+      if (outcome === 'DENIED') {
+        setCheckoutStep('error');
+        setCheckoutError(
+          `Simulated PayPal funding decline (${sandboxFundingSource}) — INSTRUMENT_DECLINED webhook logged.`
+        );
+        showToast('Sandbox Payment Declined', `Decline simulated for ${selectedInvoice.invoiceNumber}.`, 'error');
+      } else {
+        setCheckoutReceipt({
+          captureId: res.data?.captureId,
+          webhookEventId: res.data?.webhookEventId,
+        });
+        setCheckoutStep('success');
+        showToast('Sandbox Payment Settled', `Verified capture & webhook recorded for ${selectedInvoice.invoiceNumber}.`, 'success');
+      }
     } catch (err) {
       setCheckoutStep('error');
       const msg =
         err instanceof Error
           ? err.message
-          : 'PayPal settlement unavailable. Configure PayPal credentials or wait for webhook settlement.';
+          : 'PayPal settlement unavailable. Enable PAYPAL_SIMULATION_ENABLED=true or configure PayPal credentials.';
       setCheckoutError(msg);
       showToast('Settlement Not Processed', msg, 'error');
     } finally {
       setIsProcessingCheckout(false);
+    }
+  };
+
+  const handleCancelSelectedInvoice = async () => {
+    if (!selectedInvoice || isGuest || isMutatingInvoice) return;
+    setIsMutatingInvoice(true);
+    try {
+      await devFlowApi.cancelPayPalInvoice(selectedInvoice.id, 'Cancelled from DevFlow Invoices portal');
+      await loadInvoices();
+      showToast('Invoice Cancelled', `${selectedInvoice.invoiceNumber} was cancelled.`, 'info');
+    } catch (err) {
+      showToast('Cancel Failed', err instanceof Error ? err.message : 'Unable to cancel invoice.', 'error');
+    } finally {
+      setIsMutatingInvoice(false);
+    }
+  };
+
+  const handleRefundSelectedInvoice = async () => {
+    if (!selectedInvoice || !selectedInvoice.primaryCaptureId || isGuest || isMutatingInvoice) return;
+    setIsMutatingInvoice(true);
+    try {
+      await devFlowApi.refundPayPalCapture(selectedInvoice.id, {
+        captureId: selectedInvoice.primaryCaptureId,
+        grossAmount: selectedInvoice.amount,
+        reason: 'Sandbox refund test initiated from DevFlow Invoices',
+      });
+      await loadInvoices();
+      showToast('Sandbox Refund Completed', `Refunded $${selectedInvoice.amount.toFixed(2)} for ${selectedInvoice.invoiceNumber}.`, 'success');
+    } catch (err) {
+      showToast('Refund Failed', err instanceof Error ? err.message : 'Unable to refund capture.', 'error');
+    } finally {
+      setIsMutatingInvoice(false);
     }
   };
 
@@ -792,14 +886,18 @@ export const PaymentsPage: React.FC = () => {
                     {isGuest
                       ? 'Demo Sandbox'
                       : financials.paypalConfigured
-                        ? `Sandbox Active (${financials.paypalMode})`
+                        ? financials.paypalMode === 'sandbox-simulated'
+                          ? 'Sandbox Simulator Active'
+                          : `Sandbox Active (${financials.paypalMode})`
                         : 'Sandbox Setup Required'}
                   </span>
                 </div>
                 <p className="text-slate-400 text-[11px] mt-0.5">
                   {financials.paypalConfigured
-                    ? 'Connected to PayPal REST v2 Sandbox API for automated invoice generation & webhook settlement.'
-                    : 'Backend PayPal Sandbox credentials not yet configured. Live invoice issuance is paused until PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET are provided.'}
+                    ? financials.paypalMode === 'sandbox-simulated'
+                      ? 'Built-in PayPal Sandbox Simulator is active — test invoice issuance, hosted buyer checkout, captures, refunds, and webhooks end-to-end.'
+                      : 'Connected to PayPal REST v2 Sandbox API for automated invoice generation & webhook settlement.'
+                    : 'Set PAYPAL_SIMULATION_ENABLED=true for the built-in PayPal Sandbox Simulator, or provide PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET.'}
                 </p>
               </div>
             </div>
@@ -1005,7 +1103,7 @@ export const PaymentsPage: React.FC = () => {
                                 >
                                   <Printer className="w-4 h-4" />
                                 </button>
-                                {row.status !== 'Paid' && (
+                                {row.status !== 'Paid' && row.status !== 'Cancelled' && row.status !== 'Refunded' && (
                                   <button
                                     onClick={() => {
                                       if (isGuest) {
@@ -1015,10 +1113,12 @@ export const PaymentsPage: React.FC = () => {
                                       }
                                       setSelectedInvoiceId(row.invoiceNumber);
                                       setCheckoutStep('review');
+                                      setCheckoutError(null);
+                                      setCheckoutReceipt(null);
                                       setIsCheckoutModalOpen(true);
                                     }}
                                     className="p-1.5 text-blue-400 hover:text-blue-300 rounded-lg hover:bg-[#152238] transition-colors"
-                                    title="Pay via Sandbox"
+                                    title="Pay via PayPal Sandbox"
                                   >
                                     <CreditCard className="w-4 h-4" />
                                   </button>
@@ -1201,41 +1301,70 @@ export const PaymentsPage: React.FC = () => {
               </div>
 
               {/* Quick Action Buttons for Selected Invoice */}
-              <div className="pt-3 flex items-center gap-2.5 border-t border-[#26344B]/40">
+              <div className="pt-3 flex flex-wrap items-center gap-2.5 border-t border-[#26344B]/40">
                 <button
                   onClick={() => setIsPrintModalOpen(true)}
-                  className="flex-1 py-2.5 rounded-xl bg-[#152238] hover:bg-[#1E2E4E] border border-[#26344B] text-xs sm:text-sm font-semibold text-slate-200 transition-colors flex items-center justify-center gap-2"
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-[#152238] hover:bg-[#1E2E4E] border border-[#26344B] text-xs sm:text-sm font-semibold text-slate-200 transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Printer className="w-4 h-4 text-slate-300" />
                   <span>Print View</span>
                 </button>
-                {selectedInvoice.status !== 'Paid' ? (
+                {selectedInvoice.status !== 'Paid' && selectedInvoice.status !== 'Cancelled' && selectedInvoice.status !== 'Refunded' ? (
                   isClient ? (
-                    <button
-                      onClick={() => {
-                        if (isGuest) {
-                          setGuardActionTitle('Release Payment');
-                          setIsGuestGuardOpen(true);
-                          return;
-                        }
-                        setCheckoutStep('review');
-                        setIsCheckoutModalOpen(true);
-                      }}
-                      className="flex-1 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-xs sm:text-sm font-bold text-white shadow-md shadow-blue-600/30 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <PayPalIcon className="w-4 h-4" />
-                      <span>{selectedInvoice.hostedInvoiceUrl ? 'Pay with PayPal' : 'Checkout Status'}</span>
-                    </button>
+                    <>
+                      <button
+                        onClick={() => {
+                          if (isGuest) {
+                            setGuardActionTitle('Release Payment');
+                            setIsGuestGuardOpen(true);
+                            return;
+                          }
+                          setCheckoutStep('review');
+                          setCheckoutError(null);
+                          setCheckoutReceipt(null);
+                          setIsCheckoutModalOpen(true);
+                        }}
+                        className="flex-1 py-2.5 px-3 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-xs sm:text-sm font-bold text-white shadow-md shadow-blue-600/30 transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <PayPalIcon className="w-4 h-4" />
+                        <span>Pay with PayPal</span>
+                      </button>
+                      {!isGuest && (
+                        <button
+                          onClick={handleCancelSelectedInvoice}
+                          disabled={isMutatingInvoice}
+                          className="py-2.5 px-3 rounded-xl bg-[#152238] hover:bg-rose-950/60 border border-[#26344B] hover:border-rose-500/40 text-xs font-semibold text-slate-300 hover:text-rose-300 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </>
                   ) : (
                     <div className="flex-1 py-2.5 px-3 rounded-xl bg-amber-950/60 border border-amber-500/30 text-amber-400 text-xs font-semibold flex items-center justify-center gap-2">
                       <Clock className="w-3.5 h-3.5" />
                       <span>Awaiting Client Release</span>
                     </div>
                   )
+                ) : selectedInvoice.status === 'Paid' ? (
+                  <div className="flex-1 flex items-center gap-2">
+                    <div className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-950/60 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center justify-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{isClient ? 'Payment Settled' : 'Payout Received'}</span>
+                    </div>
+                    {isClient && !isGuest && selectedInvoice.primaryCaptureId && (
+                      <button
+                        onClick={handleRefundSelectedInvoice}
+                        disabled={isMutatingInvoice}
+                        className="py-2.5 px-3 rounded-xl bg-[#152238] hover:bg-amber-950/60 border border-[#26344B] hover:border-amber-500/40 text-xs font-semibold text-amber-300 transition-colors cursor-pointer disabled:opacity-50"
+                        title="Issue PayPal Sandbox Refund"
+                      >
+                        Refund
+                      </button>
+                    )}
+                  </div>
                 ) : (
-                  <div className="flex-1 py-2.5 px-3 rounded-xl bg-emerald-950/60 border border-emerald-500/30 text-emerald-400 text-xs font-semibold flex items-center justify-center gap-2">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{isClient ? 'Payment Settled' : 'Payout Received'}</span>
+                  <div className="flex-1 py-2.5 px-3 rounded-xl bg-slate-800/80 border border-slate-700 text-slate-300 text-xs font-semibold flex items-center justify-center gap-2">
+                    <span>{selectedInvoice.status}</span>
                   </div>
                 )}
               </div>
@@ -1507,30 +1636,65 @@ export const PaymentsPage: React.FC = () => {
                   </div>
                 </div>
 
+                <div className="space-y-1.5">
+                  <label className="block text-[11px] font-semibold text-slate-300">
+                    Sandbox Funding Source
+                  </label>
+                  <select
+                    value={sandboxFundingSource}
+                    onChange={(e) => setSandboxFundingSource(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg bg-[#0C1524] border border-[#26344B] text-slate-200 text-xs focus:outline-hidden"
+                  >
+                    <option value="PayPal Sandbox Balance">PayPal Sandbox Balance ($25,000.00)</option>
+                    <option value="Visa Sandbox Test Card •••• 4242">Visa Sandbox Test Card •••• 4242</option>
+                    <option value="Chase Sandbox Checking •••• 8891">Chase Sandbox Checking •••• 8891</option>
+                  </select>
+                </div>
+
                 <div className="p-3 rounded-xl bg-[#152238] border border-[#26344B] text-[11px] text-slate-300 space-y-1">
                   <div className="flex items-center gap-1.5 font-bold text-white">
                     <Lock className="w-3.5 h-3.5 text-blue-400" />
-                    <span>Cryptographic Verification Gate</span>
+                    <span>PayPal Sandbox Ledger &amp; Webhook Simulator</span>
                   </div>
                   <p className="text-slate-400 leading-relaxed">
-                    Executing this payment will fire a simulated PayPal webhook listener event and mark invoice {selectedInvoice.invoiceNumber} as PAID.
+                    Approving payment creates a verified <span className="font-mono text-slate-200">PaymentCapture</span>, calculates PayPal sandbox fees, fires <span className="font-mono text-slate-200">PAYMENT.CAPTURE.COMPLETED</span>, and settles invoice {selectedInvoice.invoiceNumber}.
                   </p>
                 </div>
 
-                <div className="flex justify-end gap-2 pt-2 border-t border-[#26344B]">
+                <div className="space-y-2 pt-2 border-t border-[#26344B]">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button
+                      onClick={() => setIsCheckoutModalOpen(false)}
+                      className="px-3.5 py-2 rounded-lg bg-[#152238] hover:bg-[#1E2E4E] text-slate-300 text-xs font-semibold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      onClick={() => handleExecuteSandboxCheckout('DENIED')}
+                      disabled={isProcessingCheckout}
+                      className="px-3 py-2 rounded-lg bg-rose-950/60 hover:bg-rose-900/60 border border-rose-500/30 text-rose-300 text-xs font-semibold cursor-pointer"
+                    >
+                      Simulate Decline
+                    </button>
+                    <button
+                      onClick={() => handleExecuteSandboxCheckout('PAID')}
+                      disabled={isProcessingCheckout}
+                      className="px-4 py-2 rounded-lg bg-[#0079C1] hover:bg-[#005ea6] text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-blue-900/30 cursor-pointer"
+                    >
+                      <PayPalIcon className="w-3.5 h-3.5" />
+                      <span>Confirm Sandbox Payment</span>
+                    </button>
+                  </div>
                   <button
-                    onClick={() => setIsCheckoutModalOpen(false)}
-                    className="px-3.5 py-2 rounded-lg bg-[#152238] hover:bg-[#1E2E4E] text-slate-300 text-xs font-semibold"
+                    type="button"
+                    onClick={() => {
+                      setIsCheckoutModalOpen(false);
+                      navigate(`/paypal-sandbox/invoice/${encodeURIComponent(selectedInvoice.referenceNumber || selectedInvoice.id)}`);
+                    }}
+                    className="w-full py-2 rounded-lg border border-[#26344B] bg-[#0C1524] hover:bg-[#152238] text-blue-400 text-[11px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    Cancel
-                  </button>
-                  <button
-                    onClick={handleExecuteSandboxCheckout}
-                    disabled={isProcessingCheckout}
-                    className="px-4 py-2 rounded-lg bg-[#0079C1] hover:bg-[#005ea6] text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-blue-900/30"
-                  >
-                    <PayPalIcon className="w-3.5 h-3.5" />
-                    <span>Confirm Sandbox Payment</span>
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Open Full Hosted PayPal Sandbox Checkout Page</span>
                   </button>
                 </div>
               </div>
@@ -1540,7 +1704,7 @@ export const PaymentsPage: React.FC = () => {
               <div className="py-8 text-center space-y-3">
                 <RefreshCw className="w-8 h-8 text-blue-400 animate-spin mx-auto" />
                 <p className="text-sm font-bold text-white">Processing Sandbox Settlement...</p>
-                <p className="text-xs text-slate-400">Validating HMAC webhook signature & settlement ledger</p>
+                <p className="text-xs text-slate-400">Capturing funds &amp; dispatching PayPal webhook event</p>
               </div>
             )}
 
@@ -1551,11 +1715,17 @@ export const PaymentsPage: React.FC = () => {
                 </div>
                 <h3 className="text-base font-bold text-white">Payment Successfully Settled</h3>
                 <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
-                  PayPal Webhook event <strong className="text-white font-mono">PAYMENT.INVOICING.INVOICE.PAID</strong> captured and cryptographically recorded.
+                  PayPal Webhook event <strong className="text-white font-mono">PAYMENT.CAPTURE.COMPLETED</strong> captured and reconciled in ledger.
                 </p>
+                {checkoutReceipt && (checkoutReceipt.captureId || checkoutReceipt.webhookEventId) && (
+                  <div className="p-2.5 rounded-lg bg-[#0C1524] border border-[#26344B] font-mono text-[11px] text-slate-300 space-y-0.5 text-left">
+                    {checkoutReceipt.captureId && <div>Capture ID: {checkoutReceipt.captureId}</div>}
+                    {checkoutReceipt.webhookEventId && <div>Webhook ID: {checkoutReceipt.webhookEventId}</div>}
+                  </div>
+                )}
                 <button
                   onClick={() => setIsCheckoutModalOpen(false)}
-                  className="mt-2 px-5 py-2 rounded-lg bg-[#2563EB] hover:bg-blue-600 text-white text-xs font-bold"
+                  className="mt-2 px-5 py-2 rounded-lg bg-[#2563EB] hover:bg-blue-600 text-white text-xs font-bold cursor-pointer"
                 >
                   Close Receipt
                 </button>

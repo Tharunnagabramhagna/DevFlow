@@ -8,7 +8,8 @@ export class PaymentsController {
     try {
       const user = assertVerifiedUser(req);
       if (user.role === 'FREELANCER') throw new ForbiddenError('Only a client or owner may manage invoices.');
-      throw new ForbiddenError('Invoice dispatch is disabled. Use the internal preview.', undefined, 'DISPATCH_DISABLED');
+      const payment = await paymentsService.createInvoice(user.id, req.body, user.role);
+      res.status(201).json(payment);
     } catch (err) {
       next(err);
     }

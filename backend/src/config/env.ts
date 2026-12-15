@@ -178,6 +178,18 @@ export const CombinedEnvSchema = z.object({
     z.string().url().default('https://api-m.sandbox.paypal.com')
   ),
   PAYPAL_WEBHOOK_ID: z.preprocess(emptyToUndefined, z.string().optional()),
+  PAYPAL_SIMULATION_ENABLED: z.preprocess(
+    (val) => {
+      if (typeof val === 'boolean') return val;
+      if (typeof val === 'string') {
+        const norm = val.trim().toLowerCase();
+        if (norm === 'true' || norm === '1' || norm === 'yes') return true;
+        if (norm === 'false' || norm === '0' || norm === 'no' || norm === '') return false;
+      }
+      return false;
+    },
+    z.boolean().default(false)
+  ),
 
   // Google OAuth Configuration
   GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().optional()),

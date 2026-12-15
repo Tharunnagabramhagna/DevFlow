@@ -159,6 +159,17 @@ export interface PaymentTimelineEvent {
   referenceId?: string;
 }
 
+export interface PayPalCaptureSummary {
+  id: string;
+  paypalCaptureId: string;
+  status: string;
+  grossAmount: number;
+  feeAmount: number | null;
+  netAmount: number | null;
+  currency: string;
+  capturedAt: string | null;
+}
+
 export interface PayPalInvoice {
   id: string;
   invoiceNumber: string;
@@ -167,9 +178,15 @@ export interface PayPalInvoice {
   recipientEmail: string;
   recipientName: string;
   amount: number;
+  settledAmount?: number;
+  feeAmount?: number;
+  refundedAmount?: number;
+  netReceivedAmount?: number;
   currency: string;
   status: InvoiceStatus;
-  paypalInvoiceId?: string; // Real PayPal Sandbox Invoice ID
+  paypalInvoiceId?: string; // PayPal Sandbox Invoice ID
+  paypalInvoiceUrl?: string;
+  simulated?: boolean;
   createdAt: string;
   dueDate?: string;
   sentAt?: string;
@@ -180,6 +197,7 @@ export interface PayPalInvoice {
   subtotal?: number;
   tax?: number;
   notes?: string;
+  captures?: PayPalCaptureSummary[];
   timeline?: PaymentTimelineEvent[];
 }
 

@@ -19,6 +19,7 @@ const VerificationPage = lazy(() => import('@/pages/VerificationPage').then(m =>
 const MilestoneVerificationPage = lazy(() => import('@/pages/MilestoneVerificationPage').then(m => ({ default: m.MilestoneVerificationPage })));
 const PaymentsPage = lazy(() => import('@/pages/PaymentsPage').then(m => ({ default: m.PaymentsPage })));
 const PaymentActivityPage = lazy(() => import('@/pages/PaymentActivityPage').then(m => ({ default: m.PaymentActivityPage })));
+const PayPalSandboxCheckoutPage = lazy(() => import('@/pages/PayPalSandboxCheckoutPage').then(m => ({ default: m.PayPalSandboxCheckoutPage })));
 const AnalyticsPage = lazy(() => import('@/pages/AnalyticsPage').then(m => ({ default: m.AnalyticsPage })));
 const IntegrationsPage = lazy(() => import('@/pages/IntegrationsPage').then(m => ({ default: m.IntegrationsPage })));
 const AiChatPage = lazy(() => import('@/pages/AiChatPage').then(m => ({ default: m.AiChatPage })));
@@ -214,6 +215,7 @@ export const App: React.FC = () => {
                   }
                 />
               </Route>
+              <Route path="/paypal-sandbox/invoice/:invoiceId" element={<PayPalSandboxCheckoutPage />} />
             </Route>
 
             {/* Fallback Catch-all Route */}

@@ -524,7 +524,14 @@ export const devFlowApi = {
   /**
    * Record verified PayPal Webhook payment event (disabled in Guest Mode)
    */
-  async recordPayPalPaymentEvent(invoiceId: string): Promise<{ data: PayPalInvoice; isMock: boolean }> {
+  async recordPayPalPaymentEvent(
+    invoiceId: string,
+    options?: {
+      outcome?: 'PAID' | 'DENIED';
+      fundingSource?: string;
+      payerEmail?: string;
+    }
+  ): Promise<{ data: any; isMock: boolean }> {
     const { isGuest } = getSessionContext();
     if (isGuest) {
       throw new Error('Guest Mode: Payment execution is disabled in Demo Mode.');
@@ -533,8 +540,13 @@ export const devFlowApi = {
     const res = await fetch(`${BASE_URL}/payments/webhooks/simulate-paid`, {
       method: 'POST',
       headers: getAuthHeaders(true),
-      body: JSON.stringify({ invoiceId }),
-      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({
+        invoiceId,
+        outcome: options?.outcome ?? 'PAID',
+        fundingSource: options?.fundingSource ?? 'PayPal Sandbox Balance',
+        payerEmail: options?.payerEmail,
+      }),
+      signal: AbortSignal.timeout(10000),
     });
     if (res.ok) {
       const data = await res.json();
@@ -542,6 +554,68 @@ export const devFlowApi = {
     }
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.error?.message || err?.message || 'Failed to record payment event.');
+  },
+
+  /**
+   * Fetch hosted PayPal Sandbox Checkout details for an invoice
+   */
+  async getSandboxInvoiceDetails(invoiceId: string): Promise<any> {
+    const res = await fetch(`${BASE_URL}/payments/sandbox/invoice/${encodeURIComponent(invoiceId)}`, {
+      headers: getAuthHeaders(),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.error?.message || err?.message || 'Failed to load PayPal Sandbox invoice.');
+  },
+
+  /**
+   * Cancel an unpaid PayPal invoice
+   */
+  async cancelPayPalInvoice(paymentId: string, reason?: string): Promise<any> {
+    const res = await fetch(`${BASE_URL}/payments/${encodeURIComponent(paymentId)}/cancel`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ reason }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.error?.message || err?.message || 'Failed to cancel invoice.');
+  },
+
+  /**
+   * Refund a captured PayPal payment
+   */
+  async refundPayPalCapture(
+    paymentId: string,
+    params: { captureId: string; grossAmount: number; reason?: string }
+  ): Promise<any> {
+    const idempotencyKey =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `refund_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
+    const res = await fetch(`${BASE_URL}/payments/${encodeURIComponent(paymentId)}/refund`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({
+        captureId: params.captureId,
+        grossAmount: params.grossAmount,
+        reason: params.reason,
+        idempotencyKey,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (res.ok) {
+      return await res.json();
+    }
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.error?.message || err?.message || 'Failed to process refund.');
   },
 
   /**
@@ -1018,6 +1092,7 @@ export const devFlowApi = {
     isMock: boolean;
     paypalConfigured: boolean;
     paypalMode: string;
+    paypalSimulated?: boolean;
     error?: string;
   }> {
     const { isGuest, token } = getSessionContext();
@@ -1064,6 +1139,7 @@ export const devFlowApi = {
           isMock: false,
           paypalConfigured: Boolean(json.paypalConfigured),
           paypalMode: json.paypalMode || 'sandbox',
+          paypalSimulated: Boolean(json.paypalSimulated),
         };
       }
       const err = await res.json().catch(() => ({}));
@@ -1756,7 +1832,8 @@ export interface PayPalSetupState {
   status: PayPalSetupStatus;
   label: 'Not configured' | 'Configured but unverified' | 'Verified in Sandbox' | 'Setup failed';
   sandboxEndpoint: boolean;
-  invoiceSendingDisabled: true;
+  invoiceSendingDisabled: boolean;
+  simulated?: boolean;
   verifiedAt: string | null;
   diagnostic: string | null;
   canTestSandbox: boolean;

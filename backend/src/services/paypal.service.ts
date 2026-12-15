@@ -9,7 +9,8 @@ export interface PayPalSetupState {
   status: PayPalSetupStatus;
   label: 'Not configured' | 'Configured but unverified' | 'Verified in Sandbox' | 'Setup failed';
   sandboxEndpoint: boolean;
-  invoiceSendingDisabled: true;
+  invoiceSendingDisabled: boolean;
+  simulated?: boolean;
   verifiedAt: string | null;
   diagnostic: string | null;
 }
@@ -165,10 +166,37 @@ export class PayPalService {
     return true;
   }
 
+  /**
+   * Returns true when real PayPal credentials are not configured and the built-in
+   * PayPal Sandbox Simulator is explicitly enabled via PAYPAL_SIMULATION_ENABLED=true.
+   */
+  isSimulationEnabled(): boolean {
+    if (this.isConfigured()) {
+      return false;
+    }
+    return Boolean(env.PAYPAL_SIMULATION_ENABLED);
+  }
+
+  private getSandboxHostedInvoiceUrl(invoiceId: string): string {
+    const clientUrl = (env.CLIENT_URL || 'http://localhost:3000').replace(/\/+$/, '');
+    return `${clientUrl}/#/paypal-sandbox/invoice/${encodeURIComponent(invoiceId)}`;
+  }
+
   getSetupState(): PayPalSetupState {
     const { baseUrl } = this.getConfig();
     const sandboxEndpoint = isPayPalSandboxUrl(baseUrl);
     if (!this.isConfigured()) {
+      if (this.isSimulationEnabled()) {
+        return {
+          status: 'verified',
+          label: 'Verified in Sandbox',
+          sandboxEndpoint: true,
+          invoiceSendingDisabled: false,
+          simulated: true,
+          verifiedAt: new Date().toISOString(),
+          diagnostic: 'Built-in PayPal Sandbox Simulator is active.',
+        };
+      }
       return {
         status: 'not_configured',
         label: 'Not configured',
@@ -324,9 +352,9 @@ export class PayPalService {
     }
 
     if (!this.isConfigured()) {
-      if (env.NODE_ENV === 'test' || env.NODE_ENV === 'development') {
-        // Safe mock token for testing and local development without credentials
-        return 'mock_sandbox_access_token_' + Date.now();
+      if (env.NODE_ENV === 'test' || this.isSimulationEnabled()) {
+        // Safe mock token for testing and PayPal Sandbox Simulator without live credentials
+        return `mock_sandbox_access_token_${crypto.randomBytes(6).toString('hex')}`;
       }
       throw new InternalServerError('PayPal API credentials are not configured');
     }
@@ -373,13 +401,16 @@ export class PayPalService {
   async createInvoice(payload: CreateInvoicePayload, idempotencyKey: string): Promise<PayPalInvoiceResponse> {
     const token = await this.getAccessToken();
 
-    if (!this.isConfigured() && env.NODE_ENV === 'test') {
-      // Deterministic mock response for testing
-      const invoiceId = `INV2-MOCK-${Date.now()}`;
+    if (this.isSimulationEnabled() || (!this.isConfigured() && env.NODE_ENV === 'test')) {
+      const invoiceId = this.isSimulationEnabled()
+        ? `INV2-SBX-${crypto.randomUUID().slice(0, 8).toUpperCase()}`
+        : `INV2-MOCK-${Date.now()}`;
       return {
         id: invoiceId,
         status: 'DRAFT',
-        href: `https://www.sandbox.paypal.com/invoice/payerView/details/${invoiceId}`,
+        href: this.isSimulationEnabled()
+          ? this.getSandboxHostedInvoiceUrl(invoiceId)
+          : `https://www.sandbox.paypal.com/invoice/payerView/details/${invoiceId}`,
         detail: {
           invoice_number: payload.invoiceNumber,
           invoice_date: new Date().toISOString().split('T')[0],
@@ -440,10 +471,12 @@ export class PayPalService {
   async sendInvoice(invoiceId: string): Promise<{ success: boolean; invoiceUrl?: string }> {
     const token = await this.getAccessToken();
 
-    if (!this.isConfigured() && env.NODE_ENV === 'test') {
+    if (this.isSimulationEnabled() || (!this.isConfigured() && env.NODE_ENV === 'test')) {
       return {
         success: true,
-        invoiceUrl: `https://www.sandbox.paypal.com/invoice/payerView/details/${invoiceId}`,
+        invoiceUrl: this.isSimulationEnabled()
+          ? this.getSandboxHostedInvoiceUrl(invoiceId)
+          : `https://www.sandbox.paypal.com/invoice/payerView/details/${invoiceId}`,
       };
     }
 
@@ -472,11 +505,11 @@ export class PayPalService {
   async getInvoice(invoiceId: string): Promise<any> {
     const token = await this.getAccessToken();
 
-    if (!this.isConfigured() && env.NODE_ENV === 'test') {
+    if (this.isSimulationEnabled() || (!this.isConfigured() && env.NODE_ENV === 'test')) {
       return {
         id: invoiceId,
         status: 'SENT',
-        detail: { invoice_number: 'INV-12345', currency_code: 'USD' },
+        detail: { invoice_number: 'INV-SBX-PREVIEW', currency_code: 'USD' },
       };
     }
 
@@ -502,7 +535,7 @@ export class PayPalService {
   async cancelInvoice(invoiceId: string, reason?: string): Promise<{ success: boolean }> {
     const token = await this.getAccessToken();
 
-    if (!this.isConfigured() && env.NODE_ENV === 'test') {
+    if (this.isSimulationEnabled() || (!this.isConfigured() && env.NODE_ENV === 'test')) {
       return { success: true };
     }
 
@@ -543,9 +576,9 @@ export class PayPalService {
   ): Promise<{ id: string; status: string; net_amount_breakdown?: any }> {
     const token = await this.getAccessToken();
 
-    if (!this.isConfigured() && env.NODE_ENV === 'test') {
+    if (this.isSimulationEnabled() || (!this.isConfigured() && env.NODE_ENV === 'test')) {
       return {
-        id: `REFUND-MOCK-${Date.now()}`,
+        id: `REFUND-SBX-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
         status: 'COMPLETED',
         net_amount_breakdown: {
           gross_amount: { value: params.amount, currency_code: params.currency },
@@ -585,8 +618,8 @@ export class PayPalService {
    * /v1/notifications/verify-webhook-signature
    */
   async verifyWebhookSignature(params: VerifyWebhookParams): Promise<boolean> {
-    if (!this.isConfigured() && env.NODE_ENV === 'test') {
-      // In test mode without credentials: verify required headers are present
+    if (this.isSimulationEnabled() || (!this.isConfigured() && env.NODE_ENV === 'test')) {
+      // In simulation/test mode without credentials: verify required headers are present
       return Boolean(params.authAlgo && params.certUrl && params.transmissionId && params.transmissionSig);
     }
 

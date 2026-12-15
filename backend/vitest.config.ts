@@ -93,6 +93,7 @@ export default defineConfig({
       JWT_SECRET: process.env.JWT_SECRET || 'devflow_test_jwt_auth_signing_token_2026_d8f7a1e3b5c9',
       CLIENT_URL: process.env.CLIENT_URL || 'http://localhost:3000',
       AI_PROVIDER: 'mock',
+      PAYPAL_SIMULATION_ENABLED: 'false',
     },
   },
 });

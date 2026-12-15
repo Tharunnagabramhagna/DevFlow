@@ -15,6 +15,7 @@ export type MilestoneStatus =
 export type InvoiceStatus = 'DRAFT' | 'SENT' | 'PAID' | 'OVERDUE' | 'CANCELLED' | 'REFUNDED';
 
 export interface Project {
+  personal?: boolean;
   id: string;
   name: string;
   description: string;

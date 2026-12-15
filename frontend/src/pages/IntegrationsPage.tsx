@@ -416,7 +416,11 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
   const access = githubAccess(github, isDeveloper);
   const { preview, failed, retry } = useInvoicePreview();
   const device = useDeviceStatus();
-  const [selected, setSelected] = useState<ServiceId | null>(() => matchMedia(compact).matches ? null : 'github');
+  const project = new URLSearchParams(useLocation().search).get('project');
+  const [selected, setSelected] = useState<ServiceId | null>(() => !project && matchMedia(compact).matches ? null : 'github');
+  useEffect(() => {
+    if (project && access.app) document.getElementById('connection-project')?.focus();
+  }, [project, access.app]);
   useEffect(() => {
     const media = matchMedia(compact);
     const resize = () => { if (!media.matches) setSelected(active => active ?? 'github'); };
@@ -569,6 +573,9 @@ function githubBannerText(search: string): { kind: 'error' | 'status'; text: str
     }
     if (error === 'missing_repo_scope') {
       return { kind: 'error', text: 'GitHub login did not grant repository access. Authorize repository access via GitHub below.' };
+    }
+    if (error === 'GITHUB_APP_RESTRICTED') {
+      return { kind: 'error', text: 'GitHub restricted this application. The application owner must contact GitHub Support before retrying.' };
     }
     return { kind: 'error', text: 'GitHub authorization did not finish. Check your saved access below.' };
   }

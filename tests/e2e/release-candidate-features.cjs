@@ -241,6 +241,12 @@ async function run() {
     await devPage.getByText('Your starter allowance is used up').first().waitFor();
     await devPage.screenshot({ path: path.join(root, 'output/playwright/review-fixture-ai-starter-exhausted.png'), fullPage: true });
 
+    const exhaustedDraft = devPage.getByLabel('Message Gemini');
+    await exhaustedDraft.fill('Prompt after inline session key');
+    await exhaustedDraft.press('Enter');
+    assert(await devPage.getByRole('button', {name:'Send',exact:true}).isDisabled());
+    assert.equal(geminiCalls, 3);
+
     // Inline BYOK prompt directly in AI Chat after starter allowance is used up (even while server GEMINI_API_KEY is still configured!)
     await devPage.getByRole('button', { name: 'Use my Gemini key for this session' }).first().click();
     await devPage.getByText(/Google may apply usage charges/i).first().waitFor();
@@ -250,7 +256,8 @@ async function run() {
     await devPage.getByRole('button', { name: 'Use key for this session' }).click();
     await devPage.getByText('Personal session key active').waitFor();
 
-    await devPage.getByLabel('Message Gemini').fill('Prompt after inline session key');
+    assert.equal(await exhaustedDraft.inputValue(), 'Prompt after inline session key\n');
+    assert.equal(geminiCalls, 3);
     await devPage.getByRole('button', { name: 'Send' }).click();
     await devPage.getByText(/Fixture Gemini response #4/i).waitFor();
     await devPage.getByText('Session key').first().waitFor();

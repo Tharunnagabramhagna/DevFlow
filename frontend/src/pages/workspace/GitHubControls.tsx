@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, ChevronDown, ExternalLink, GitFork, Lock, Plus, RefreshCw, ShieldAlert } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { devFlowApi } from '@/services/api';
@@ -28,7 +28,7 @@ export type GitHubState = {
   oauthConfigured: boolean;
   projects: {
     id: string; title: string; repository: string | null; syncedAt: string | null;
-    canManage: boolean; syncMethod: 'app' | 'oauth' | null;
+    personal?: boolean; canManage: boolean; syncMethod: 'app' | 'oauth' | null;
   }[];
 };
 
@@ -41,7 +41,7 @@ export function githubAccess(github: GitHubState, developer: boolean) {
   const count = new Set(linked.map(project => project.repository!.toLowerCase())).size;
   const projects = github.projects.filter(project => developer && project.canManage);
   const app = github.app === 'installed' && github.appConfigured;
-  const canLink = projects.length > 0 && (app || Boolean(github.oauthRepoAccess));
+  const canLink = projects.some(project => app || (!project.personal && github.oauthRepoAccess));
   const canAuthorizeOAuth = developer && github.oauthConfigured && (!github.oauthLinked || Boolean(github.oauthReauthRequired));
   const canInstallApp = developer && github.appConfigured && !github.appRestrictedByAllowlist && github.app !== 'installed';
   const canConnect = canInstallApp || canAuthorizeOAuth;
@@ -95,13 +95,17 @@ export function GitHubControls({ github, access, refresh }: {
   const { projects, linked, app, canLink, canAuthorizeOAuth, canInstallApp } = access;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [selected, setSelected] = useState('');
+  const [query] = useSearchParams();
+  const requested = projects.find(p => p.id === query.get('project'));
+  const [selected, setSelected] = useState(requested?.id ?? '');
+  const [restricted, setRestricted] = useState(false);
   const [name, setName] = useState('');
-  const [repos, setRepos] = useState<string[]>();
+  const [repos, setRepos] = useState<AuthorizedRepoSummary[]>();
   const [confirm, setConfirm] = useState(false);
   const project = projects.find(p => p.id === selected);
   const authorizedRepos = github.authorizedRepos ?? [];
-  const repoSuggestions = repos ?? authorizedRepos.map(r => r.fullName);
+  const repoSuggestions = repos ?? authorizedRepos;
+  const chosen = repoSuggestions.find(repo => repo.fullName === name);
 
   const githubInstallManageUrl = github.appInstallationId
     ? `https://github.com/settings/installations/${github.appInstallationId}`
@@ -113,11 +117,24 @@ export function GitHubControls({ github, access, refresh }: {
     if (busy) return;
     setBusy(true);
     setMessage('');
+    setRestricted(false);
     try {
       await action();
     } catch (err) {
-      const text = err instanceof Error && err.message ? err.message : 'Couldn’t complete this GitHub action. Check access and try again.';
-      setMessage(text);
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'GITHUB_APP_RESTRICTED') {
+        setRestricted(true);
+        setMessage('GitHub restricted this application. The application owner must contact GitHub Support before retrying.');
+      } else if (['GITHUB_REPO_NOT_AUTHORIZED', 'GITHUB_RESOURCE_NOT_FOUND', 'GITHUB_APP_PERMISSION_DENIED'].includes(code)) {
+        setMessage('Repository access is missing. Select the repository in the GitHub App installation, then refresh repositories.');
+      } else if (['GITHUB_APP_REAUTH_REQUIRED', 'GITHUB_APP_INSTALLATION_NOT_FOUND', 'GITHUB_APP_NOT_INSTALLED', 'GITHUB_APP_SUSPENDED'].includes(code)) {
+        setMessage('GitHub App access expired, was revoked or suspended. Restore access in GitHub installation settings, then refresh repositories.');
+      } else if (['GITHUB_API_UNAVAILABLE', 'GITHUB_RATE_LIMITED', 'GITHUB_API_ERROR'].includes(code) ||
+        err instanceof TypeError || (err instanceof DOMException && err.name === 'TimeoutError')) {
+        setMessage('GitHub is temporarily unavailable. Refresh to check the saved link, then try again in a few minutes.');
+      } else {
+        setMessage(err instanceof Error ? err.message : 'Could not complete this GitHub action. Check access and retry.');
+      }
     } finally {
       setBusy(false);
     }
@@ -125,34 +142,37 @@ export function GitHubControls({ github, access, refresh }: {
 
   const editor = canLink && (app ? (
     <fieldset disabled={busy} className="connection-form">
-      <p>Select a project and enter a repository the GitHub App can access.</p>
+      <p>Choose a project and a repository authorized for this GitHub App.</p>
       <label>Project
         <select id="connection-project" value={selected} onChange={e => { setSelected(e.target.value); setName(''); }}>
           <option value="">Select a project</option>
-          {projects.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+          {projects.map(item => <option key={item.id} value={item.id}>{item.title}{item.personal ? ' · Personal' : ''}</option>)}
         </select>
       </label>
       {project?.repository && <p>Currently linked to {project.repository}. Linking another repository replaces it.</p>}
       <label>Repository
-        <input id="connection-repo" list="repository-list" placeholder="owner/repository" autoComplete="off"
-          value={name} onChange={e => setName(e.target.value)} />
-        <datalist id="repository-list">{repoSuggestions.map(repo => <option value={repo} key={repo} />)}</datalist>
+        <select id="connection-repo" value={name} onChange={event => { setName(event.target.value); setMessage(''); }}>
+          <option value="">Select a repository</option>
+          {repoSuggestions.map(repo => <option key={repo.githubRepoId} value={repo.fullName}>{repo.fullName}</option>)}
+        </select>
       </label>
       <div className="report-tools">
-        <button type="button" className="report-btn primary" disabled={!project || !/^[^/\s]+\/[^/\s]+$/.test(name.trim())}
+        <button type="button" className="report-btn primary" disabled={!project || !chosen || project.repository === chosen.fullName}
           onClick={() => run(async () => {
-            if (!project) return;
-            await devFlowApi.connectProjectWithApp(project.id, { repoFullName: name.trim() });
+            if (!project || !chosen) return;
+            await devFlowApi.connectProjectWithApp(project.id, { repoFullName: chosen.fullName, githubRepoId: chosen.githubRepoId });
+            setName('');
             refresh();
           })}>{project?.repository ? 'Replace repository' : 'Link repository'}</button>
         <button type="button" className="connection-action" onClick={() => run(async () => {
           const result = await devFlowApi.getGitHubAppRepositories({ perPage: 100 });
-          if (result.error) throw new Error(result.error);
-          setRepos(result.data.map(repo => repo.fullName));
+          if (result.error) throw Object.assign(new Error(result.error), { code: result.code });
+          setName('');
+          setRepos(result.data.map(repo => ({ githubRepoId: repo.id, fullName: repo.fullName, defaultBranch: repo.defaultBranch, isPrivate: repo.private })));
           requestAnimationFrame(() => document.getElementById('connection-repo')?.focus());
         })}>Load repositories</button>
       </div>
-      {repos && <p role="status">{repos.length ? 'Choose a suggestion in Repository or enter its full name.' : 'No repositories returned.'}</p>}
+      {!chosen && <p role="status">{repoSuggestions.length ? 'Select a repository to link it.' : 'No repositories selected. Select repositories on GitHub, then refresh repositories.'}</p>}
     </fieldset>
   ) : (
     <div className="connection-stack">
@@ -225,8 +245,9 @@ export function GitHubControls({ github, access, refresh }: {
               <div className="report-tools">
                 {github.appConfigured && (
                   <button type="button" className="connection-action" disabled={busy} onClick={() => run(async () => {
-                    const res = await devFlowApi.reconcileGitHubAppInstallation();
-                    setRepos(res.repositories.map(r => r.fullName));
+                    await devFlowApi.reconcileGitHubAppInstallation();
+                    setRepos(undefined);
+                    setName('');
                     refresh();
                   })}><RefreshCw />Refresh repositories</button>
                 )}
@@ -286,6 +307,9 @@ export function GitHubControls({ github, access, refresh }: {
         </div>
       ))}
       {!isDeveloper && !linked.length && <p>Linked repositories will appear here once a project developer connects a project.</p>}
+      {isDeveloper && !app && projects.some(item => item.personal) && (
+        <p>Personal projects require the GitHub App. Install or restore the App and select repositories in GitHub settings.</p>
+      )}
       {isDeveloper && !projects.length && (
         <div className="connection-stack">
           <p>
@@ -293,22 +317,25 @@ export function GitHubControls({ github, access, refresh }: {
               ? 'Your GitHub access is ready. Create or join a project with repository permission when you want to link one.'
               : 'You do not have a DevFlow project yet. You can still authorize GitHub above first, or create a project later.'}
           </p>
+          <Link className="connection-action" to="/repository-projects">Create a personal project <ArrowRight /></Link>
           <Link className="connection-action" to="/projects">View projects <ArrowRight /></Link>
         </div>
       )}
-      {isDeveloper && projects.length > 0 && !app && !github.oauthRepoAccess && github.oauthConfigured && (
+      {isDeveloper && projects.some(item => !item.personal) && !app && !github.oauthRepoAccess && github.oauthConfigured && (
         <div className="connection-stack">
           <p>Legacy OAuth repository linking requires explicit OAuth repository scope when the GitHub App is not installed.</p>
           <ConnectGitHub mode="oauth-repo" label="Grant OAuth repository access" />
         </div>
       )}
-      {linked.length && editor ? <details>
+      {linked.length && editor ? <details open={requested ? true : undefined}>
         <summary><Plus size={16} />Manage project links</summary>{editor}
       </details> : editor}
     </div>
 
     {busy && <p role="status">Waiting for GitHub…</p>}
-    {message && <p role="alert">{message}</p>}
+    {message && <p role="alert">{message} {restricted && (
+      <a href="https://support.github.com/contact" target="_blank" rel="noopener noreferrer">Contact GitHub Support</a>
+    )}</p>}
 
     <details className="connection-access">
       <summary>Access details <ChevronDown size={16} /></summary>

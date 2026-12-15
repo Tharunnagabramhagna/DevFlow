@@ -706,6 +706,11 @@ describe('Stage 4: GitHub App Installation, Setup Callback & Project Binding', (
           githubVisibility: 'private',
           githubSyncStatus: 'PENDING',
           githubSyncError: null,
+          githubSyncedAt: null,
+          githubCachedData: expect.anything(),
+          githubLastCommitSha: null,
+          githubLastCommitMessage: null,
+          githubLastCommitAt: null,
         },
       });
       expect(prisma.activityLog.create).toHaveBeenCalledWith(
@@ -717,6 +722,46 @@ describe('Stage 4: GitHub App Installation, Setup Callback & Project Binding', (
           }),
         })
       );
+    });
+
+    it('surfaces GITHUB_APP_RESTRICTED with support guidance and performs no project write when GitHub marks the app owner spammy', async () => {
+      (prisma.project.findUnique as any).mockResolvedValue({
+        id: 'proj-personal-1',
+        title: 'Solo Lab',
+        isArchived: false,
+        createdById: 'user-dev-1',
+        clientId: null,
+        leadDeveloperId: null,
+        budget: null,
+        members: [{ userId: 'user-dev-1', role: ProjectMemberRole.OWNER }],
+      });
+      (prisma.gitHubAppInstallation.findFirst as any).mockResolvedValue({
+        id: 'inst-rec-1',
+        installationId: 9901,
+        userId: 'user-dev-1',
+        accountId: 777001,
+        accountLogin: 'tharun-dev',
+        accountType: 'User',
+        repositorySelection: 'selected',
+        status: GitHubInstallationStatus.ACTIVE,
+      });
+
+      global.fetch = vi.fn().mockResolvedValue(
+        mockJsonResponse(403, {
+          message: 'The owner of this application has been marked as spammy.',
+          documentation_url: 'https://docs.github.com/rest',
+        })
+      ) as any;
+
+      const res = await request(app)
+        .post('/api/github/app/projects/proj-personal-1/connect')
+        .set('Authorization', `Bearer ${devToken}`)
+        .send({ githubRepoId: 501, repoFullName: 'tharun-dev/devflow-app' });
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('GITHUB_APP_RESTRICTED');
+      expect(res.body.error.message).toContain('contact GitHub Support');
+      expect(prisma.project.update).not.toHaveBeenCalled();
     });
   });
 });

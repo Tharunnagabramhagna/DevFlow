@@ -68,7 +68,8 @@ function normalizeProject(raw: any): Project {
     id: raw.id,
     name: raw.name || raw.title || 'Untitled Project',
     description: raw.description || '',
-    clientName: raw.clientName || raw.client?.name || 'Unassigned Client',
+    personal: raw.personal === true,
+    clientName: raw.personal ? 'Personal project' : raw.clientName || raw.client?.name || 'Unassigned Client',
     clientEmail: raw.clientEmail || raw.client?.email || '',
     githubRepo:
       raw.githubRepo ||
@@ -262,9 +263,11 @@ export const devFlowApi = {
       body: JSON.stringify({
         title: projectData.name,
         description: projectData.description,
-        budget: projectData.totalBudget,
-        currency: projectData.currency,
-        ...repoFields,
+        ...(projectData.personal ? { personal: true } : {
+          budget: projectData.totalBudget,
+          currency: projectData.currency,
+          ...repoFields,
+        }),
       }),
       signal: AbortSignal.timeout(5000),
     });
@@ -280,17 +283,19 @@ export const devFlowApi = {
    * Create a new milestone (disabled in Guest Mode)
    */
   async createMilestone(
-    milestoneData: { projectId: string; title: string; description: string; orderIndex: number; paymentAmount: number; currency: string; dueDate?: string; requirements: string[] }
+    milestoneData: { projectId: string; title: string; description: string; orderIndex: number; paymentAmount?: number; currency: string; dueDate?: string; requirements: string[] }
   ): Promise<{ data: Milestone; isMock: boolean }> {
     const { isGuest } = getSessionContext();
     if (isGuest) {
       throw new Error('Guest Mode: Creating milestones requires signing in to an account.');
     }
 
-    const res = await fetch(`${BASE_URL}/projects/${milestoneData.projectId}/milestones`, {
+    const { projectId, paymentAmount, currency, ...fields } = milestoneData;
+    const planning = paymentAmount === undefined;
+    const res = await fetch(`${BASE_URL}/projects/${projectId}/milestones${planning ? '/planning' : ''}`, {
       method: 'POST',
       headers: getAuthHeaders(true),
-      body: JSON.stringify(milestoneData),
+      body: JSON.stringify(planning ? fields : milestoneData),
       signal: AbortSignal.timeout(3000),
     });
     if (res.ok) {
@@ -720,7 +725,7 @@ export const devFlowApi = {
   /**
    * Connect an authorized repository from GitHub App installation to a project
    */
-  async connectProjectWithApp(projectId: string, input: { repoFullName: string; githubRepoId?: number }): Promise<ProjectGitHubActivity> {
+  async connectProjectWithApp(projectId: string, input: { repoFullName: string; githubRepoId?: number }): Promise<void> {
     const { isGuest, token } = getSessionContext();
     if (isGuest || !token) {
       throw new Error('Authentication required to connect a repository.');
@@ -734,12 +739,13 @@ export const devFlowApi = {
       signal: AbortSignal.timeout(12000),
     });
 
-    if (res.ok) {
-      return (await res.json()) as ProjectGitHubActivity;
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw Object.assign(new Error(result.error?.message || 'Repository link failed.'), { code: result.error?.code });
     }
-
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error?.message || 'Failed to connect GitHub App repository to project.');
+    if (result.connected !== true || result.project?.id !== projectId || result.authMethod !== 'GITHUB_APP') {
+      throw new Error('Repository link could not be confirmed. Refresh to check the saved project.');
+    }
   },
 
   /**

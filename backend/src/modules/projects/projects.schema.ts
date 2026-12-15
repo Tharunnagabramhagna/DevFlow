@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { ProjectStatus, ProjectMemberRole, ProjectInvitationRole } from '@prisma/client';
 
 export const CreateProjectSchema = z.object({
+  personal: z.boolean().optional(),
   title: z.string().trim().min(3, 'Title must be at least 3 characters').max(100, 'Title cannot exceed 100 characters'),
   description: z.string().trim().max(2000, 'Description cannot exceed 2000 characters').optional(),
   brief: z.string().trim().max(5000, 'Brief cannot exceed 5000 characters').optional(),

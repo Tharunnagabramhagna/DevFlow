@@ -276,8 +276,7 @@ async function verify(browser, client, dev, atlas) {
     await button(a,'Link a repository').click();
     await picker.selectOption(atlas.id);
     await button(a,'Load repositories').click();
-    await a.locator('datalist option[value="example/atlas"]').waitFor({state:'attached'});
-    await a.getByPlaceholder('owner/repository').fill('example/atlas');
+    await a.locator('#connection-repo').selectOption('example/atlas');
     await button(a,'Link repository').click();
     await includes(a,'App installed · 1 linked repository');
     const saved = await prisma.project.findUniqueOrThrow({where:{id:atlas.id}});

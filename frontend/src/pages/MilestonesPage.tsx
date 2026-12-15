@@ -70,7 +70,7 @@ const SIGNED_IN_STATUS_META: Record<string, { label: string; tone: 'neutral' | '
 
 function SignedInMilestonesWorkspace() {
   const location = useLocation();
-  const { isClient } = useAuth();
+  const { isClient, isDeveloper } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [loading, setLoading] = useState(true);
@@ -94,6 +94,7 @@ function SignedInMilestonesWorkspace() {
 
   useEffect(() => {
     setProjectFilter(queryParams.get('project') || 'all');
+    setSelectedId(queryParams.get('milestone') || '');
     setStatusFilter(queryParams.get('status') || 'all');
   }, [queryParams]);
 
@@ -130,6 +131,8 @@ function SignedInMilestonesWorkspace() {
     void loadWorkspace();
   }, [loadWorkspace]);
 
+  const planningProjects = projects.filter(p => p.personal);
+  const creatable = isClient ? projects : isDeveloper ? planningProjects : [];
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
     [projects]
@@ -147,13 +150,14 @@ function SignedInMilestonesWorkspace() {
 
       const matchesProject = projectFilter === 'all' || m.projectId === projectFilter;
 
+      const isPersonal = Boolean(projectMap.get(m.projectId)?.personal);
       let matchesStatus = true;
       if (statusFilter === 'active') {
         matchesStatus = ['draft', 'in_progress', 'rejected'].includes(m.status);
       } else if (statusFilter === 'review') {
-        matchesStatus = ['evidence_submitted', 'ai_analyzing', 'ai_verified', 'client_review'].includes(m.status);
+        matchesStatus = !isPersonal && ['evidence_submitted', 'ai_analyzing', 'ai_verified', 'client_review'].includes(m.status);
       } else if (statusFilter === 'approved') {
-        matchesStatus = ['client_approved', 'invoiced', 'paid'].includes(m.status);
+        matchesStatus = !isPersonal && ['client_approved', 'invoiced', 'paid'].includes(m.status);
       }
       return matchesSearch && matchesProject && matchesStatus;
     });
@@ -169,7 +173,8 @@ function SignedInMilestonesWorkspace() {
 
   async function handleCreateMilestone(e: React.FormEvent) {
     e.preventDefault();
-    if (!isClient || !createProjectId || !createTitle.trim() || !createAmount) return;
+    const target = creatable.find(p => p.id === createProjectId);
+    if (!target || submitting || !createTitle.trim() || (!target.personal && !createAmount)) return;
     setSubmitting(true);
     setCreateError('');
     try {
@@ -187,14 +192,15 @@ function SignedInMilestonesWorkspace() {
         title: createTitle.trim(),
         description: createDesc.trim(),
         orderIndex: milestones.filter((m) => m.projectId === createProjectId).length,
-        paymentAmount: Number(createAmount),
+        paymentAmount: target.personal ? undefined : Number(createAmount),
         currency: projectMap.get(createProjectId)?.currency || 'USD',
         dueDate: createDueDate || undefined,
         requirements: criteria,
       });
       setMilestones((prev) => [res.data, ...prev]);
       setSelectedId(res.data.id);
-      setProjectFilter('all');
+      setProjectFilter(target.personal ? target.id : 'all');
+      setSearchQuery('');
       setStatusFilter('all');
       setCreateOpen(false);
       setCreateTitle('');
@@ -227,6 +233,7 @@ function SignedInMilestonesWorkspace() {
           <Link className="report-btn primary" to="/projects">
             Open Projects <ArrowRight size={15} />
           </Link>
+          {isDeveloper && <Link className="report-btn" to="/repository-projects">Create a personal project</Link>}
           {!isClient && (
             <Link className="report-btn" to="/opportunities">
               Find Opportunities <ArrowRight size={15} />
@@ -251,18 +258,19 @@ function SignedInMilestonesWorkspace() {
         <p className="ms-muted">
           {isClient
             ? 'Review submitted evidence on authorized projects and manage exact-revision approvals.'
-            : 'Track milestones on your assigned projects and open a milestone to submit commit or pull request evidence.'}
+            : 'Plan personal milestones or submit evidence for client review on assigned projects.'}
         </p>
-        {isClient && (
+        {creatable.length > 0 && (
           <button
             type="button"
             className="report-btn primary"
             onClick={() => {
               setCreateError('');
+              setCreateProjectId(creatable.find(p => p.id === projectFilter)?.id ?? creatable[0].id);
               setCreateOpen(true);
             }}
           >
-            <Plus size={15} />New milestone
+            <Plus size={15} />{isClient ? 'New milestone' : 'New planning milestone'}
           </button>
         )}
       </div>
@@ -317,7 +325,7 @@ function SignedInMilestonesWorkspace() {
             {milestones.length === 0
               ? isClient
                 ? 'None of your projects have milestones defined yet.'
-                : 'Your assigned projects do not have milestones defined yet. Check back after the client adds milestones.'
+                : planningProjects.length ? 'Create a planning milestone for a personal project. Client projects use milestones defined by the client.' : 'Your assigned projects do not have milestones defined yet. Check back after the client adds milestones.'
               : 'Adjust your project, search, or status filters to see milestones.'}
           </p>
           <div className="report-tools">
@@ -348,6 +356,7 @@ function SignedInMilestonesWorkspace() {
             </div>
             {filteredMilestones.map((m) => {
               const meta = SIGNED_IN_STATUS_META[m.status] || { label: m.status, tone: 'neutral' as const };
+              const personal = projectMap.get(m.projectId)?.personal;
               const parentName = projectMap.get(m.projectId)?.name || 'Project';
               const active = selectedMilestone?.id === m.id;
               return (
@@ -361,11 +370,11 @@ function SignedInMilestonesWorkspace() {
                   <div className="ms-item-top">
                     <span className="ms-item-title">{m.title}</span>
                     <span className="ms-badge" data-tone={meta.tone}>
-                      {meta.label}
+                      {personal ? 'Planned' : meta.label}
                     </span>
                   </div>
                   <span className="ms-muted">
-                    {parentName} · ${Number(m.amount || 0).toLocaleString()} {m.currency || 'USD'}
+                    {parentName} · {personal ? 'Personal plan' : '$' + Number(m.amount || 0).toLocaleString() + ' ' + (m.currency || 'USD')}
                   </span>
                 </button>
               );
@@ -381,7 +390,7 @@ function SignedInMilestonesWorkspace() {
                 </div>
                 {selectedStatus && (
                   <span className="ms-badge" data-tone={selectedStatus.tone}>
-                    {selectedStatus.label}
+                    {selectedProject?.personal ? 'Personal plan' : selectedStatus.label}
                   </span>
                 )}
               </div>
@@ -389,12 +398,12 @@ function SignedInMilestonesWorkspace() {
               {selectedMilestone.description && <p>{selectedMilestone.description}</p>}
 
               <dl className="ms-meta-grid">
-                <div>
+                {!selectedProject?.personal && <div>
                   <dt>Milestone amount</dt>
                   <dd>
                     ${Number(selectedMilestone.amount || 0).toLocaleString()} {selectedMilestone.currency || 'USD'}
                   </dd>
-                </div>
+                </div>}
                 <div>
                   <dt>Target due date</dt>
                   <dd>
@@ -403,10 +412,10 @@ function SignedInMilestonesWorkspace() {
                       : 'Not specified'}
                   </dd>
                 </div>
-                <div>
+                {!selectedProject?.personal && <div>
                   <dt>Submitted evidence</dt>
                   <dd>{selectedMilestone.commitsCount ?? 0} item(s)</dd>
-                </div>
+                </div>}
               </dl>
 
               <div>
@@ -426,7 +435,9 @@ function SignedInMilestonesWorkspace() {
               </div>
 
               <div className="ms-actions">
-                {!isClient ? (
+                {selectedProject?.personal ? (
+                  <p className="ms-muted">Private planning only. Client review and invoicing apply to client projects.</p>
+                ) : !isClient ? (
                   <Link className="report-btn primary" to={deliveryPath}>
                     <FileCode size={15} />
                     {['draft', 'in_progress', 'rejected'].includes(selectedMilestone.status)
@@ -444,7 +455,7 @@ function SignedInMilestonesWorkspace() {
                   </Link>
                 )}
 
-                {selectedMilestone.status === 'client_approved' && (
+                {!selectedProject?.personal && selectedMilestone.status === 'client_approved' && (
                   <Link className="report-btn" to={`${deliveryPath}/preview`}>
                     Preview invoice <ArrowRight size={15} />
                   </Link>
@@ -459,11 +470,11 @@ function SignedInMilestonesWorkspace() {
         </div>
       )}
 
-      {createOpen && isClient && (
+      {createOpen && creatable.length > 0 && (
         <div className="ms-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-ms-heading">
           <div className="ms-modal">
             <div className="ms-modal-head">
-              <h2 id="new-ms-heading">New milestone</h2>
+              <h2 id="new-ms-heading">{isClient ? 'New milestone' : 'New planning milestone'}</h2>
               <button type="button" aria-label="Close" onClick={() => setCreateOpen(false)}>
                 <X size={18} />
               </button>
@@ -476,7 +487,7 @@ function SignedInMilestonesWorkspace() {
                   onChange={(e) => setCreateProjectId(e.target.value)}
                   required
                 >
-                  {projects.map((p) => (
+                  {creatable.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
                     </option>
@@ -488,6 +499,7 @@ function SignedInMilestonesWorkspace() {
                 <input
                   type="text"
                   required
+                  autoFocus
                   minLength={3}
                   maxLength={150}
                   value={createTitle}
@@ -495,7 +507,7 @@ function SignedInMilestonesWorkspace() {
                   placeholder="e.g. API Contract & Auth Tests"
                 />
               </label>
-              <label>
+              {isClient && <label>
                 Amount ({projectMap.get(createProjectId)?.currency || 'USD'})
                 <input
                   type="number"
@@ -505,7 +517,7 @@ function SignedInMilestonesWorkspace() {
                   value={createAmount}
                   onChange={(e) => setCreateAmount(e.target.value)}
                 />
-              </label>
+              </label>}
               <label>
                 Due date (optional)
                 <input

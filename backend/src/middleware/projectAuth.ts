@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { ProjectMemberRole, Role, ProjectMember, Project, Milestone, Evidence, Payment } from '@prisma/client';
 import { prisma } from '../config/database';
 import { UnauthorizedError, ForbiddenError, NotFoundError, BadRequestError } from '../utils/errors';
+import { assertPersonalOwner } from '../modules/projects/personalProject';
 
 declare global {
   namespace Express {
@@ -138,6 +139,8 @@ export const requireMilestoneRole = (allowedRoles: ProjectMemberRole[]) => {
       req.milestone = milestone;
       req.project = milestone.project;
 
+      assertPersonalOwner(milestone.project, req.user.id);
+
       // Global ADMIN bypass
       if (req.user.role === Role.ADMIN) {
         return next();
@@ -213,6 +216,8 @@ export const requireEvidenceRole = (allowedRoles: ProjectMemberRole[]) => {
       req.milestone = evidence.milestone;
       req.project = evidence.milestone.project;
 
+      assertPersonalOwner(evidence.milestone.project, req.user.id);
+
       // Global ADMIN bypass
       if (req.user.role === Role.ADMIN) {
         return next();
@@ -287,6 +292,8 @@ export const requirePaymentRole = (allowedRoles: ProjectMemberRole[]) => {
       req.payment = payment;
       req.milestone = payment.milestone;
       req.project = payment.milestone.project;
+
+      assertPersonalOwner(payment.milestone.project, req.user.id);
 
       // Global ADMIN bypass
       if (req.user.role === Role.ADMIN) {

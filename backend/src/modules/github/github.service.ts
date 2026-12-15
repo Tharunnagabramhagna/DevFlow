@@ -1,3 +1,4 @@
+import { assertPersonalOwner, isPersonalProject } from '../projects/personalProject';
 import crypto from 'crypto';
 import { ActivityAction, EvidenceType, Prisma, ProjectMemberRole, Role } from '@prisma/client';
 import { prisma } from '../../config/database';
@@ -604,6 +605,8 @@ export class GitHubService {
       throw new NotFoundError(`Project with ID ${projectId} not found`);
     }
 
+    assertPersonalOwner(project, user.id);
+
     if (user.role === Role.ADMIN) {
       return project;
     }
@@ -677,7 +680,8 @@ export class GitHubService {
     user: VerifiedAccountUser,
     input: { repoFullName?: string; owner?: string; repo?: string }
   ) {
-    await this.assertProjectAccess(projectId, user, true);
+    const project = await this.assertProjectAccess(projectId, user, true);
+    if (isPersonalProject(project)) throw new ForbiddenError('Use the GitHub App to link a personal project.');
     const { owner, repo } = parseRepoTarget(input);
     const { token } = await this.getUserDecryptedToken(user.id);
 

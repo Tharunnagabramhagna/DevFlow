@@ -1,3 +1,4 @@
+import { isPersonalProject } from '../projects/personalProject';
 import crypto from 'crypto';
 import {
   ActivityAction,
@@ -684,7 +685,11 @@ export class GitHubAppInstallService {
     input: { githubRepoId?: number | string; repoFullName?: string; owner?: string; repo?: string }
   ) {
     assertDeveloperOrAdmin(user.role);
-    await githubService.assertProjectAccess(projectId, user, true);
+    const project = await githubService.assertProjectAccess(projectId, user, true);
+    const personal = isPersonalProject(project);
+    if (personal && project.createdById !== user.id) {
+      throw new ForbiddenError('Only the owner can link a personal project.');
+    }
 
     const hasRepoId = input.githubRepoId !== undefined && input.githubRepoId !== null && input.githubRepoId !== '';
     const hasRepoNameInput = Boolean(
@@ -711,13 +716,16 @@ export class GitHubAppInstallService {
 
     const installation = await this.getActiveInstallationForUser(user.id);
 
+    // A stale saved selection or a publicly readable repository is insufficient.
+    if (personal) await this.reconcileInstallationRepositories(installation.id, installation.installationId);
+
     let authorizedRepo = await this.findAuthorizedRepoForInstallation(
       installation.id,
       requestedRepoId,
       requestedFullName
     );
 
-    if (!authorizedRepo) {
+    if (!personal && !authorizedRepo) {
       await this.reconcileInstallationRepositories(installation.id, installation.installationId);
       authorizedRepo = await this.findAuthorizedRepoForInstallation(
         installation.id,
@@ -749,35 +757,50 @@ export class GitHubAppInstallService {
       );
     }
 
-    const updatedProject = await prisma.project.update({
-      where: { id: projectId },
-      data: {
-        githubInstallationRecordId: installation.id,
-        githubRepoOwner: liveRepo.owner,
-        githubRepoName: liveRepo.name,
-        githubDefaultBranch: liveRepo.defaultBranch,
-        githubVisibility: liveRepo.private ? 'private' : 'public',
-        githubSyncStatus: 'PENDING',
-        githubSyncError: null,
-      },
-    });
+    const updatedProject = await prisma.$transaction(async tx => {
+      const current = await tx.project.findUnique({ where: { id: projectId } });
+      if (!current || current.isArchived || current.updatedAt?.getTime() !== project.updatedAt?.getTime()) {
+        throw new ConflictError('This project changed. Refresh before linking again.');
+      }
+      if (current.githubInstallationRecordId === installation.id &&
+          current.githubRepoOwner === liveRepo.owner && current.githubRepoName === liveRepo.name) return current;
 
-    await prisma.activityLog.create({
-      data: {
-        projectId,
-        userId: user.id,
-        action: ActivityAction.GITHUB_REPO_CONNECTED,
-        entityType: 'PROJECT',
-        entityId: projectId,
-        details: {
-          repoFullName: liveRepo.fullName,
-          githubRepoId: liveRepo.id,
-          visibility: liveRepo.private ? 'private' : 'public',
-          defaultBranch: liveRepo.defaultBranch,
-          installationId: installation.installationId,
-          authMethod: 'GITHUB_APP',
+      const updated = await tx.project.update({
+        where: { id: projectId, updatedAt: project.updatedAt },
+        data: {
+          githubInstallationRecordId: installation.id,
+          githubRepoOwner: liveRepo.owner,
+          githubRepoName: liveRepo.name,
+          githubDefaultBranch: liveRepo.defaultBranch,
+          githubVisibility: liveRepo.private ? 'private' : 'public',
+          githubSyncStatus: 'PENDING',
+          githubSyncError: null,
+          githubSyncedAt: null,
+          githubCachedData: Prisma.DbNull,
+          githubLastCommitSha: null,
+          githubLastCommitMessage: null,
+          githubLastCommitAt: null,
         },
-      },
+      });
+
+      await tx.activityLog.create({
+        data: {
+          projectId,
+          userId: user.id,
+          action: ActivityAction.GITHUB_REPO_CONNECTED,
+          entityType: 'PROJECT',
+          entityId: projectId,
+          details: {
+            repoFullName: liveRepo.fullName,
+            githubRepoId: liveRepo.id,
+            visibility: liveRepo.private ? 'private' : 'public',
+            defaultBranch: liveRepo.defaultBranch,
+            installationId: installation.installationId,
+            authMethod: 'GITHUB_APP',
+          },
+        },
+      });
+      return updated;
     });
 
     return {

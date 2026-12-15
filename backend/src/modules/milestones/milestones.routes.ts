@@ -6,6 +6,7 @@ import { validateBody, validateQuery } from '../../middleware/validate';
 import { milestonesController } from './milestones.controller';
 import {
   CreateMilestoneSchema,
+  PlanningMilestoneSchema,
   UpdateMilestoneSchema,
   ReviewMilestoneSchema,
   SubmitMilestoneSchema,
@@ -93,6 +94,14 @@ milestonesRouter.get('/:id/preview',
 // Router for /api/projects/:projectId/milestones (mounted in app or nested)
 const projectMilestonesRouter = Router({ mergeParams: true });
 projectMilestonesRouter.use(authenticate, requireNonGuest);
+
+projectMilestonesRouter.post(
+  '/planning',
+  requireRole([Role.FREELANCER]),
+  requireProjectRole([ProjectMemberRole.OWNER]),
+  validateBody(PlanningMilestoneSchema),
+  milestonesController.createPlanningMilestone
+);
 
 projectMilestonesRouter.post(
   '/',

@@ -1,3 +1,4 @@
+import { assertPersonalOwner, isPersonalProject, nonPersonalOrOwnerWhere } from '../projects/personalProject';
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../../config/database';
 import { env } from '../../config/env';
@@ -63,7 +64,7 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
       typeof req.query.range === 'string' ? req.query.range : '30d'
     );
 
-    if (requestedProjectId && user.role !== Role.ADMIN) {
+    if (requestedProjectId) {
       const targetProject = await prisma.project.findUnique({
         where: { id: requestedProjectId },
         include: { members: { where: { userId: user.id } } },
@@ -71,13 +72,16 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
       if (!targetProject) {
         throw new NotFoundError(`Project with ID ${requestedProjectId} not found`);
       }
-      const hasAccess =
-        targetProject.createdById === user.id ||
-        targetProject.clientId === user.id ||
-        targetProject.leadDeveloperId === user.id ||
-        targetProject.members.length > 0;
-      if (!hasAccess) {
-        throw new ForbiddenError('Access denied. You do not have permission to view telemetry for this project.');
+      assertPersonalOwner(targetProject, user.id, 'Access denied. You do not have permission to view telemetry for this project.');
+      if (user.role !== Role.ADMIN) {
+        const hasAccess =
+          targetProject.createdById === user.id ||
+          targetProject.clientId === user.id ||
+          targetProject.leadDeveloperId === user.id ||
+          targetProject.members.length > 0;
+        if (!hasAccess) {
+          throw new ForbiddenError('Access denied. You do not have permission to view telemetry for this project.');
+        }
       }
     }
 
@@ -93,9 +97,11 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
               { members: { some: { userId: user.id } } },
             ],
           }
-        : requestedProjectId
-          ? { id: requestedProjectId, isArchived: false }
-          : undefined;
+        : {
+            ...(requestedProjectId ? { id: requestedProjectId } : {}),
+            isArchived: false,
+            ...nonPersonalOrOwnerWhere(user.id),
+          };
 
     const [
       activeMilestones,
@@ -477,7 +483,7 @@ telemetryRouter.get('/connections', authenticate, requireNonGuest, async (req, r
         select: {
           id: true, title: true, githubRepoName: true, githubRepoOwner: true,
           githubSyncedAt: true, githubSyncStatus: true, githubInstallationRecordId: true,
-          createdById: true, leadDeveloperId: true,
+          createdById: true, leadDeveloperId: true, clientId: true, budget: true,
           members: { where: { userId }, select: { role: true } },
         },
       }),
@@ -538,7 +544,7 @@ telemetryRouter.get('/connections', authenticate, requireNonGuest, async (req, r
         oauthReauthRequired,
         oauthConfigured: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET && env.GITHUB_CALLBACK_URL),
         projects: projects.map(p => ({
-          id: p.id, title: p.title,
+          id: p.id, title: p.title, personal: isPersonalProject(p),
           repository: p.githubRepoOwner && p.githubRepoName ? p.githubRepoOwner + '/' + p.githubRepoName : null,
           // A relink may leave an older repository's sync date on the project.
           syncedAt: p.githubSyncStatus === 'SYNCED' && p.githubRepoOwner && p.githubRepoName ? p.githubSyncedAt : null,

@@ -10,6 +10,7 @@ import { buildSanitizedGitHubAIContext, sanitizeBoundedText } from '../github/gi
 import { PromptSanitizer } from './promptSanitizer';
 import { GeminiProvider } from './providers/gemini.provider';
 import { sessionGeminiKeyStore } from './sessionKey.store';
+import { assertPersonalOwner, nonPersonalOrOwnerWhere } from '../projects/personalProject';
 
 export const AI_CHAT_MAX_MESSAGE_CHARS = 4000;
 export const AI_CHAT_MAX_MESSAGES = 20;
@@ -231,7 +232,10 @@ export class AiChatService {
   async listAccessibleContextProjects(user: VerifiedAccountUser) {
     const whereClause =
       user.role === Role.ADMIN
-        ? { isArchived: false }
+        ? {
+            isArchived: false,
+            ...nonPersonalOrOwnerWhere(user.id),
+          }
         : {
             isArchived: false,
             OR: [
@@ -294,6 +298,12 @@ export class AiChatService {
     if (!project || project.isArchived) {
       throw new NotFoundError(`Project ${projectId} was not found.`);
     }
+
+    assertPersonalOwner(
+      project,
+      user.id,
+      'Access denied. You do not have permission to attach this project as AI context.'
+    );
 
     const hasAccess =
       user.role === Role.ADMIN ||

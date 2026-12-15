@@ -12,6 +12,10 @@ export const CreateMilestoneSchema = z.object({
   orderIndex: z.coerce.number().int().min(0).default(0),
 });
 
+export const PlanningMilestoneSchema = CreateMilestoneSchema.pick({
+  title: true, description: true, requirements: true, dueDate: true, orderIndex: true,
+}).strict();
+
 export const UpdateMilestoneSchema = z.object({
   title: z.string().trim().min(3).max(150).optional(),
   description: z.string().trim().max(3000).optional(),

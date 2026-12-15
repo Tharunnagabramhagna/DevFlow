@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
@@ -110,6 +110,9 @@ function AiChatWorkspace() {
   const [savingSessionKey, setSavingSessionKey] = useState(false);
   const [sessionKeyError, setSessionKeyError] = useState('');
 
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const keyInput = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (showInlineByok) keyInput.current?.focus(); }, [showInlineByok]);
   const abortRef = useRef<AbortController | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
 
@@ -141,7 +144,7 @@ function AiChatWorkspace() {
     }
   }, [messages, sending, errorState]);
 
-  if (statusFailed) {
+  if (statusFailed && !status) {
     return <ReadState name="AI chat" failed={true} retry={() => void loadWorkspace()} />;
   }
 
@@ -152,10 +155,10 @@ function AiChatWorkspace() {
   const maxMessageChars = status.limits?.maxMessageChars || 4000;
   const maxHistoryMessages = status.limits?.maxHistoryMessages || 20;
   const selectedProject = projects.find(p => p.id === selectedProjectId) || null;
-  const canChat = status.activeKeySource !== 'none';
+  const canChat = !statusFailed && status.activeKeySource !== 'none';
 
   async function runRequest(history: ChatTurn[]) {
-    if (!status || status.activeKeySource === 'none' || !history.length || history[history.length - 1].role !== 'user') return;
+    if (!canChat || !status || status.activeKeySource === 'none' || !history.length || history[history.length - 1].role !== 'user') return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -186,8 +189,9 @@ function AiChatWorkspace() {
         controller.signal
       );
 
-      setMessages(prev => [
-        ...prev,
+      setDraft('');
+      setMessages([
+        ...history,
         {
           id: `${Date.now()}-assistant`,
           role: 'assistant',
@@ -252,24 +256,7 @@ function AiChatWorkspace() {
       ...messages,
       { id: `${Date.now()}-user`, role: 'user', content: trimmed },
     ];
-    setMessages(nextHistory);
-    setDraft('');
     void runRequest(nextHistory);
-  }
-
-  function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      if (draft.trim() && !sending && canChat) {
-        const nextHistory: ChatTurn[] = [
-          ...messages,
-          { id: `${Date.now()}-user`, role: 'user', content: draft.trim() },
-        ];
-        setMessages(nextHistory);
-        setDraft('');
-        void runRequest(nextHistory);
-      }
-    }
   }
 
   function handleStop() {
@@ -277,9 +264,7 @@ function AiChatWorkspace() {
   }
 
   function handleRetry() {
-    if (sending || !messages.length) return;
-    if (messages[messages.length - 1].role !== 'user') return;
-    void runRequest(messages);
+    composer.current?.form?.requestSubmit();
   }
 
   function handleProjectChange(projectId: string) {
@@ -303,6 +288,7 @@ function AiChatWorkspace() {
       setErrorState(null);
       setStatusNotice('Personal Gemini key saved for this session only.');
       await loadWorkspace();
+      composer.current?.focus();
     } catch (err) {
       setSessionKeyError(err instanceof Error ? err.message : 'Could not save session Gemini key.');
     } finally {
@@ -329,7 +315,7 @@ function AiChatWorkspace() {
   const starter = status.starterAllowance;
   const starterExhausted = Boolean(starter?.userExhausted);
   const sharedQuotaUnavailable = Boolean(status.sharedQuotaUnavailable || starter?.globalExhausted);
-  const canRetry = canChat && !sending && Boolean(errorState) && messages.length > 0 && messages[messages.length - 1].role === 'user';
+  const canRetry = canChat && !sending && Boolean(errorState) && Boolean(draft.trim());
 
   return (
     <div className="ai-chat-shell">
@@ -391,15 +377,6 @@ function AiChatWorkspace() {
                 : 'Remote AI chat is disabled on this server.'}
             </p>
           )}
-          {status.byokAllowed && !status.sessionKeyActive && !showInlineByok && (
-            <button
-              type="button"
-              className="connection-action"
-              onClick={() => { setShowInlineByok(true); setSessionKeyError(''); }}
-            >
-              <KeyRound size={14} />Use my Gemini key for this session
-            </button>
-          )}
           {status.byokAllowed && !status.sessionKeyActive && showInlineByok && (
             <form className="ai-chat-byok-form" onSubmit={e => void handleSaveInlineSessionKey(e)}>
               <p className="ai-chat-muted">
@@ -408,6 +385,7 @@ function AiChatWorkspace() {
               <label htmlFor="ai-chat-session-key">
                 Personal Gemini key (session only)
                 <input
+                  ref={keyInput}
                   id="ai-chat-session-key"
                   type="password"
                   autoComplete="off"
@@ -562,7 +540,7 @@ function AiChatWorkspace() {
                     key={prompt}
                     type="button"
                     className="ai-chat-prompt-btn"
-                    onClick={() => setDraft(prompt)}
+                    onClick={() => { setDraft(prompt); composer.current?.focus(); }}
                     disabled={sending}
                   >
                     {prompt}
@@ -614,15 +592,6 @@ function AiChatWorkspace() {
                   <RefreshCw size={15} />Retry
                 </button>
               )}
-              {status.byokAllowed && !status.sessionKeyActive && (
-                <button
-                  type="button"
-                  className="report-btn"
-                  onClick={() => { setShowInlineByok(true); setSessionKeyError(''); }}
-                >
-                  <KeyRound size={15} />Use my Gemini key for this session
-                </button>
-              )}
               {(errorState.code === 'AI_INVALID_KEY' ||
                 errorState.code === 'AI_NOT_CONFIGURED' ||
                 errorState.code === 'AI_STARTER_EXHAUSTED' ||
@@ -642,15 +611,27 @@ function AiChatWorkspace() {
             id="ai-chat-input"
             value={draft}
             onChange={e => setDraft(e.target.value)}
-            onKeyDown={handleKeyDown}
+            ref={composer}
+            aria-describedby={!canChat ? "chat-blocked" : undefined}
             maxLength={maxMessageChars}
-            disabled={sending || !canChat}
-            placeholder={
-              canChat
-                ? 'Ask a question… (Enter to send, Shift+Enter for new line)'
-                : 'Gemini key required before sending messages (configure in Integrations)'
-            }
+            disabled={sending}
+            placeholder="Draft a message…"
           />
+          {!canChat && (
+            <p id="chat-blocked" className="ai-chat-muted" role="status">
+              {statusFailed ? 'Could not confirm the active key. ' :
+                starter?.blockedReason ? 'Shared Gemini is unavailable. Choose a session key to send. ' :
+                starterExhausted ? 'Your one-time allowance is used up. Choose a session key to send. ' :
+                sharedQuotaUnavailable ? 'Shared quota is exhausted. Choose a session key to send. ' :
+                'Choose a Gemini key to send. '}
+              {statusFailed ? <button type="button" className="connection-action" onClick={() => void loadWorkspace()}>Retry</button>
+                : status.byokAllowed && <button type="button" className="connection-action" onClick={() => {
+                    setShowInlineByok(true);
+                    setSessionKeyError('');
+                    keyInput.current?.focus();
+                  }}>Use my Gemini key for this session</button>}
+            </p>
+          )}
           <div className="ai-chat-composer-bar">
             <span className="ai-chat-muted">
               {draft.length} / {maxMessageChars} characters

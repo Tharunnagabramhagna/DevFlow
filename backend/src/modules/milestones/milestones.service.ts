@@ -1,3 +1,4 @@
+import { assertPersonalProjectOwnerById, isPersonalProject, nonPersonalOrOwnerWhere } from '../projects/personalProject';
 import {
   Prisma,
   Milestone,
@@ -29,7 +30,7 @@ export class MilestonesService {
   /**
    * Creates a new milestone for a project.
    */
-  async createMilestone(actorId: string, projectId: string, input: CreateMilestoneInput): Promise<Milestone> {
+  async createMilestone(actorId: string, projectId: string, input: CreateMilestoneInput, planning = false): Promise<Milestone> {
     const project = await prisma.project.findUnique({
       where: { id: projectId },
       include: { members: true },
@@ -39,7 +40,11 @@ export class MilestonesService {
       throw new NotFoundError(`Project with ID ${projectId} not found`);
     }
 
-    if (project.isArchived || project.clientId !== actorId) {
+    if (planning) {
+      if (project.isArchived || !isPersonalProject(project) || project.createdById !== actorId) {
+        throw new ForbiddenError('Only the personal project owner can plan milestones.');
+      }
+    } else if (project.isArchived || project.clientId !== actorId) {
       throw new ForbiddenError('Only the active project client can define milestones.');
     }
     // Validate assigned developer is a member if provided
@@ -51,7 +56,7 @@ export class MilestonesService {
       }
     }
 
-    const publicToken = generateSecureToken(16);
+    const publicToken = planning ? null : generateSecureToken(16);
 
     return await prisma.$transaction(async (tx) => {
       const milestone = await tx.milestone.create({
@@ -60,8 +65,8 @@ export class MilestonesService {
           title: input.title,
           description: input.description,
           requirements: input.requirements,
-          paymentAmount: new Prisma.Decimal(input.paymentAmount),
-          currency: input.currency || 'USD',
+          paymentAmount: new Prisma.Decimal(planning ? 0 : input.paymentAmount),
+          currency: planning ? project.currency : input.currency || 'USD',
           dueDate: input.dueDate,
           assignedDeveloperId: input.assignedDeveloperId,
           orderIndex: input.orderIndex,
@@ -77,7 +82,7 @@ export class MilestonesService {
           action: ActivityAction.MILESTONE_CREATED,
           entityType: 'MILESTONE',
           entityId: milestone.id,
-          details: { paymentAmount: input.paymentAmount },
+          details: planning ? { planning: true } : { paymentAmount: input.paymentAmount },
         },
         tx,
       );
@@ -89,7 +94,10 @@ export class MilestonesService {
   /**
    * Retrieves all milestones for a project with query filtering.
    */
-  async getProjectMilestones(projectId: string, query?: MilestoneQueryInput) {
+  async getProjectMilestones(projectId: string, query?: MilestoneQueryInput, actorId?: string) {
+    if (actorId) {
+      await assertPersonalProjectOwnerById(projectId, actorId);
+    }
     const where: Prisma.MilestoneWhereInput = {
       projectId,
       ...(query?.status ? { status: query.status } : {}),
@@ -123,17 +131,21 @@ export class MilestonesService {
       ...(query?.assignedDeveloperId ? { assignedDeveloperId: query.assignedDeveloperId } : {}),
     };
 
-    if (role !== Role.ADMIN) {
-      where.project = {
-        isArchived: false,
-        OR: [
-          { createdById: userId },
-          { clientId: userId },
-          { leadDeveloperId: userId },
-          { members: { some: { userId } } },
-        ],
-      };
-    }
+    where.project =
+      role === Role.ADMIN
+        ? {
+            isArchived: false,
+            ...nonPersonalOrOwnerWhere(userId),
+          }
+        : {
+            isArchived: false,
+            OR: [
+              { createdById: userId },
+              { clientId: userId },
+              { leadDeveloperId: userId },
+              { members: { some: { userId } } },
+            ],
+          };
 
     const milestones = await prisma.milestone.findMany({
       where,
@@ -167,6 +179,9 @@ export class MilestonesService {
             createdById: true,
             clientId: true,
             leadDeveloperId: true,
+            budget: true,
+            githubRepoOwner: true,
+            githubRepoName: true,
           },
         },
         assignedDeveloper: { select: { id: true, name: true, email: true, avatarUrl: true } },
@@ -322,7 +337,7 @@ export class MilestonesService {
       select: {
         status: true,
         projectId: true,
-        project: { select: { isArchived: true, clientId: true } },
+        project: { select: { isArchived: true, clientId: true, leadDeveloperId: true, budget: true } },
         revisions: {
           orderBy: { number: 'desc' },
           take: 1,
@@ -343,8 +358,10 @@ export class MilestonesService {
     });
     const latest = milestone?.revisions[0];
     if (
-      milestone?.project.isArchived ||
-      milestone?.status !== 'APPROVED' ||
+      !milestone ||
+      isPersonalProject(milestone.project) ||
+      milestone.project.isArchived ||
+      milestone.status !== 'APPROVED' ||
       !latest ||
       milestone.project.clientId !== latest.clientId ||
       latest.approval?.decision !== 'APPROVED' ||

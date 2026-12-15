@@ -4,6 +4,7 @@ import { BadRequestError, NotFoundError, ForbiddenError } from '../../utils/erro
 import { storageService } from '../../services/storage.service';
 import { activityService } from '../../services/activity.service';
 import { SubmitEvidenceInput } from './evidence.schema';
+import { isPersonalProject } from '../projects/personalProject';
 
 export class EvidenceService {
   /**
@@ -22,6 +23,10 @@ export class EvidenceService {
 
     if (!milestone) {
       throw new NotFoundError(`Milestone with ID ${milestoneId} not found`);
+    }
+
+    if (isPersonalProject(milestone.project)) {
+      throw new ForbiddenError('Personal planning milestones cannot attach or submit delivery evidence.');
     }
 
     if (milestone.status === MilestoneStatus.PAID || milestone.status === MilestoneStatus.APPROVED) {

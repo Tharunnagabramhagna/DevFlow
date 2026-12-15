@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { devFlowApi } from '@/services/api';
@@ -123,7 +123,9 @@ const REFERENCE_PROJECTS: DisplayProject[] = [
 export const ProjectsPage: React.FC = () => {
   const navigate = useNavigate();
   const { openMobileSidebar } = useSidebar();
-  const { isGuest, isClient } = useAuth();
+  const { isGuest, isClient, isDeveloper } = useAuth();
+  const canPlan = isDeveloper && !isGuest;
+  const [personal, setPersonal] = useState(canPlan);
   const [projects, setProjects] = useState<DisplayProject[]>([]);
   const [milestones, setMilestones] = useState<Milestone[]>([]);
   const [loading, setLoading] = useState(true);
@@ -172,17 +174,14 @@ export const ProjectsPage: React.FC = () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const [pRes, mRes, telRes, reposRes] = await Promise.all([
+      const [pRes, mRes, telRes] = await Promise.all([
         devFlowApi.getProjects(),
         devFlowApi.getMilestones(),
         devFlowApi.getTelemetry('30d').catch(() => ({ data: { recentActivity: [] as DashboardActivityItem[] }, isMock: false })),
-        !isGuest
-          ? devFlowApi.getGitHubRepositories({ perPage: 30 }).catch(() => ({ data: [] as GitHubRepositorySummary[], hasMore: false }))
-          : Promise.resolve({ data: [] as GitHubRepositorySummary[], hasMore: false }),
       ]);
 
+      if (pRes.error || mRes.error) throw new Error('Workspace records unavailable');
       setMilestones(mRes.data);
-      setAvailableRepos(reposRes.data || []);
 
       // Map API projects into display projects using verified backend records
       const apiProjectsMapped: DisplayProject[] = pRes.data.map((p) => {
@@ -237,7 +236,16 @@ export const ProjectsPage: React.FC = () => {
     }
   };
 
+  useEffect(() => {
+    if (isGuest || !(isDrawerOpen || (isCreateModalOpen && !personal))) return;
+    void devFlowApi.getGitHubRepositories({ perPage: 30 }).then(res => setAvailableRepos(res.data)).catch(() => setAvailableRepos([]));
+  }, [isDrawerOpen, isCreateModalOpen, personal, isGuest]);
+
   const openProjectDrawer = async (proj: DisplayProject) => {
+    if (proj.personal) {
+      navigate('/integrations?project=' + encodeURIComponent(proj.id));
+      return;
+    }
     setSelectedProject(proj);
     setDrawerRepoInput(proj.githubRepo || '');
     setDrawerMessage(null);
@@ -327,10 +335,10 @@ export const ProjectsPage: React.FC = () => {
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!projectName.trim() || !clientName.trim()) return;
+    if (isSubmitting || !projectName.trim() || (!personal && !clientName.trim())) return;
 
     const budgetNum = parseFloat(totalBudget);
-    if (!Number.isFinite(budgetNum) || budgetNum <= 0) {
+    if (!personal && (!Number.isFinite(budgetNum) || budgetNum <= 0)) {
       setCreateError('Please enter a valid positive project budget.');
       return;
     }
@@ -340,11 +348,12 @@ export const ProjectsPage: React.FC = () => {
     try {
       const res = await devFlowApi.createProject({
         name: projectName.trim(),
-        description: projectDesc.trim() || `Client deliverable scope for ${clientName.trim()}`,
+        personal,
+        description: personal ? projectDesc.trim() : projectDesc.trim() || `Client deliverable scope for ${clientName.trim()}`,
         clientName: clientName.trim(),
         clientEmail: clientEmail.trim(),
         githubRepo: githubRepo.trim(),
-        totalBudget: budgetNum,
+        totalBudget: personal ? 0 : budgetNum,
         currency: 'USD',
       });
 
@@ -359,6 +368,9 @@ export const ProjectsPage: React.FC = () => {
       };
 
       setProjects([newDisplay, ...projects]);
+      setSearchQuery('');
+      setClientFilter('all');
+      setStatusFilter('all');
       setIsCreateModalOpen(false);
       setProjectName('');
       setClientName('');
@@ -374,9 +386,9 @@ export const ProjectsPage: React.FC = () => {
     }
   };
 
-  // Distinct clients list for filter
+  // Distinct clients list for filter (exclude private personal projects)
   const clientOptions = useMemo(() => {
-    const set = new Set(projects.map((p) => p.clientName));
+    const set = new Set(projects.filter((p) => !p.personal).map((p) => p.clientName));
     return Array.from(set);
   }, [projects]);
 
@@ -689,6 +701,7 @@ export const ProjectsPage: React.FC = () => {
                       : 'text-slate-400 hover:text-white'
                   }`}
                   title="Grid view"
+                  aria-label="Grid view"
                 >
                   <Grid className="w-4 h-4" />
                   <span className="hidden sm:inline">Grid</span>
@@ -701,6 +714,7 @@ export const ProjectsPage: React.FC = () => {
                       : 'text-slate-400 hover:text-white'
                   }`}
                   title="List view"
+                  aria-label="List view"
                 >
                   <List className="w-4 h-4" />
                   <span className="hidden sm:inline">List</span>
@@ -721,7 +735,7 @@ export const ProjectsPage: React.FC = () => {
                   </h3>
                   <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
                     {projects.length === 0
-                      ? 'Create your first client project and optionally link a GitHub repository to track milestones and payouts.'
+                      ? 'Start with a personal project or create a project for client work.'
                       : 'Try adjusting your search query or status filter.'}
                   </p>
                   {projects.length === 0 && !isGuest && (
@@ -738,8 +752,27 @@ export const ProjectsPage: React.FC = () => {
                 /* GRID VIEW: 3-column responsive layout */
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
                   {filteredAndSortedProjects.map((proj) => {
-                    const percent = proj.progressPercent ?? 0;
                     const hasRepo = Boolean(proj.githubRepo && proj.githubRepo.trim().length > 0);
+                    if (proj.personal) return (
+                      <article key={proj.id} className="min-w-0 p-5 rounded-2xl bg-[#111C30] border border-[#26344B] flex flex-col gap-4">
+                        <div className="space-y-1 break-words">
+                          <p className="text-xs font-semibold text-blue-300">Personal project · Private</p>
+                          <h3 className="font-heading text-base font-bold text-white">{proj.name}</h3>
+                          {proj.description && <p className="text-sm text-slate-400">{proj.description}</p>}
+                        </div>
+                        <p className="text-sm text-slate-300 break-all">
+                          {hasRepo ? 'Linked · ' + proj.githubRepo : 'No repository linked'}
+                        </p>
+                        <p className="text-sm text-slate-400">{proj.milestonesCount} planning milestones</p>
+                        <div className="mt-auto flex flex-wrap gap-3">
+                          <Link className="report-btn primary" to={'/integrations?project=' + proj.id}>
+                            {hasRepo ? 'Manage repository' : 'Link repository'}
+                          </Link>
+                          <Link className="report-btn" to={'/milestones?project=' + proj.id}>Plan milestones</Link>
+                        </div>
+                      </article>
+                    );
+                    const percent = proj.progressPercent ?? 0;
                     const repoSynced = hasRepo && proj.githubSyncStatus === 'SYNCED';
 
                     return (
@@ -892,33 +925,43 @@ export const ProjectsPage: React.FC = () => {
                           onClick={() => openProjectDrawer(proj)}
                           className="hover:bg-[#15233D] transition-colors cursor-pointer"
                         >
-                          <td className="py-4 font-bold text-white">{proj.name}</td>
-                          <td className="py-4 text-slate-300">{proj.clientName}</td>
+                          <td className="py-4 font-bold text-white">{proj.personal
+                            ? <Link to={'/integrations?project=' + proj.id} onClick={(e) => e.stopPropagation()}>{proj.name} · {proj.githubRepo ? 'Manage repository' : 'Link repository'}</Link>
+                            : proj.name}</td>
+                          <td className="py-4 text-slate-300">{proj.personal ? 'Private · Owner' : proj.clientName}</td>
                           <td className="py-4">
-                            <div className="flex items-center gap-2.5">
-                              <div className="w-24 bg-[#1A263D] h-2 rounded-full overflow-hidden">
-                                <div
-                                  className="h-full bg-[#2563EB] rounded-full"
-                                  style={{ width: `${proj.progressPercent ?? 0}%` }}
-                                />
+                            {proj.personal ? (
+                              <span className="text-xs text-slate-400">Planning</span>
+                            ) : (
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-24 bg-[#1A263D] h-2 rounded-full overflow-hidden">
+                                  <div
+                                    className="h-full bg-[#2563EB] rounded-full"
+                                    style={{ width: `${proj.progressPercent ?? 0}%` }}
+                                  />
+                                </div>
+                                <span className="font-mono text-xs text-slate-300">
+                                  {proj.progressPercent ?? 0}%
+                                </span>
                               </div>
-                              <span className="font-mono text-xs text-slate-300">
-                                {proj.progressPercent ?? 0}%
-                              </span>
-                            </div>
+                            )}
                           </td>
                           <td className="py-4 font-mono text-slate-300">
-                            {proj.completedMilestonesCount || 0}/{proj.milestonesCount || 0}
+                            {proj.personal ? `${proj.milestonesCount || 0} planned` : `${proj.completedMilestonesCount || 0}/${proj.milestonesCount || 0}`}
                           </td>
                           <td className="py-4 font-mono text-slate-400 flex items-center gap-2">
                             <GitHubIcon className="w-4 h-4" />
-                            <span>{proj.connectedRepoName || 'Not linked'}</span>
+                            <span>{proj.githubRepo || proj.connectedRepoName || 'Not linked'}</span>
                           </td>
                           <td className="py-4 font-mono text-slate-400">{proj.deadline || '—'}</td>
                           <td className="py-4 text-right">
-                            <span className="font-mono font-bold text-emerald-400">
-                              ${proj.totalBudget.toLocaleString()}
-                            </span>
+                            {proj.personal ? (
+                              <span className="text-slate-400">—</span>
+                            ) : (
+                              <span className="font-mono font-bold text-emerald-400">
+                                ${proj.totalBudget.toLocaleString()}
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))}
@@ -948,7 +991,7 @@ export const ProjectsPage: React.FC = () => {
                             {item.projectTitle || item.action.replace(/_/g, ' ')}
                           </div>
                           <p className="text-xs text-slate-400 break-words">
-                            {item.actorName} &bull; {typeof item.details === 'string' ? item.details : JSON.stringify(item.details)}
+                            {item.actorName} &bull; {item.action.replace(/_/g, ' ').toLowerCase()}
                           </p>
                           <span className="text-[11px] text-slate-500 font-mono">
                             {new Date(item.createdAt).toLocaleString()}
@@ -1016,7 +1059,7 @@ export const ProjectsPage: React.FC = () => {
                 <div className="space-y-1">
                   <h4 className="text-base font-bold text-white">Create New Project</h4>
                   <p className="text-xs sm:text-sm text-slate-400 max-w-xs mx-auto">
-                    Add custom workflow and quick-start button.
+                    Create a project and plan its milestones.
                   </p>
                 </div>
                 <button
@@ -1030,7 +1073,7 @@ export const ProjectsPage: React.FC = () => {
                   className="w-full bg-[#2563EB] hover:bg-blue-600 text-white font-semibold text-xs sm:text-sm py-3 rounded-xl shadow-md shadow-blue-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>Add custom workflow</span>
+                  <span>Create project</span>
                 </button>
               </div>
             </div>
@@ -1158,6 +1201,14 @@ export const ProjectsPage: React.FC = () => {
                       {drawerMessage}
                     </div>
                   )}
+                  <div className="pt-1">
+                    <Link
+                      to={`/integrations?project=${encodeURIComponent(selectedProject.id)}`}
+                      className="text-blue-400 hover:text-blue-300 font-semibold"
+                    >
+                      Manage authorized GitHub App repositories in Integrations →
+                    </Link>
+                  </div>
 
                   {projectActivity && projectActivity.commits.length > 0 && (
                     <div className="space-y-1.5 pt-1">
@@ -1230,7 +1281,7 @@ export const ProjectsPage: React.FC = () => {
       {/* CREATE NEW PROJECT MODAL */}
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
-          <div className="bg-[#111C30] border border-[#26344B] rounded-2xl w-full max-w-lg p-7 space-y-5 shadow-2xl">
+          <div className="bg-[#111C30] border border-[#26344B] rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-6 space-y-5 shadow-2xl">
             <div className="flex items-center justify-between pb-3.5 border-b border-[#26344B]">
               <h3 className="text-lg font-bold text-white">Create New Project</h3>
               <button
@@ -1242,16 +1293,27 @@ export const ProjectsPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleCreateProject} className="space-y-4 text-sm">
+              {canPlan && (
+                <fieldset className="space-y-2">
+                  <legend className="font-semibold text-white">Project type</legend>
+                  <div className="flex flex-wrap gap-4 text-slate-300">
+                    <label className="py-2"><input type="radio" name="kind" checked={personal} onChange={() => { setPersonal(true); setCreateError(null); }} /> Personal project</label>
+                    <label className="py-2"><input type="radio" name="kind" checked={!personal} onChange={() => { setPersonal(false); setCreateError(null); }} /> Client project</label>
+                  </div>
+                  {personal && <p className="text-slate-400">Private to you. Plan milestones now and link an authorized GitHub repository when ready.</p>}
+                </fieldset>
+              )}
               {createError && (
                 <div className="p-3 rounded-xl bg-rose-950/50 border border-rose-800/60 text-xs text-rose-200">
                   {createError}
                 </div>
               )}
               <div>
-                <label className="block font-semibold text-slate-300 mb-1.5">Project Name *</label>
+                <label className="block font-semibold text-slate-300 mb-1.5" htmlFor="repo-title">Project Name *</label>
                 <input
                   type="text"
                   required
+                  id="repo-title" autoFocus minLength={3} maxLength={100}
                   placeholder="e.g. Nebula API Gateway"
                   value={projectName}
                   onChange={(e) => setProjectName(e.target.value)}
@@ -1259,6 +1321,7 @@ export const ProjectsPage: React.FC = () => {
                 />
               </div>
 
+              {!personal && <>
               <div>
                 <label className="block font-semibold text-slate-300 mb-1.5">Client Name / Org *</label>
                 <input
@@ -1322,11 +1385,13 @@ export const ProjectsPage: React.FC = () => {
                 />
               </div>
 
+              </>}
               <div>
-                <label className="block font-semibold text-slate-300 mb-1.5">Project Description</label>
+                <label htmlFor="repo-description" className="block font-semibold text-slate-300 mb-1.5">Project Description</label>
                 <textarea
                   rows={2}
                   placeholder="High-throughput API gateway with automated rate limiting..."
+                  id="repo-description" maxLength={2000}
                   value={projectDesc}
                   onChange={(e) => setProjectDesc(e.target.value)}
                   className="w-full bg-[#080D18] border border-[#26344B] rounded-xl p-3 text-white text-sm focus:outline-none focus:border-[#2563EB]"

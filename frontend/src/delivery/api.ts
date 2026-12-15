@@ -6,6 +6,7 @@ type Milestone = Item &
   Amount & { status: 'PENDING' | 'IN_PROGRESS' | 'EVIDENCE_SUBMITTED' | 'APPROVED' | 'REJECTED' | 'PAID' };
 export type Member = { user: { id: string; name: string }; role: string };
 export type Project = Item & {
+  personal?: boolean;
   currency: string;
   clientId: string;
   createdById: string;
@@ -41,7 +42,13 @@ export type Revision = Terms & {
 };
 export type Delivery = Milestone &
   Terms & {
-    project: Item & { clientId: string };
+    project: Item & {
+      clientId: string | null;
+      leadDeveloperId?: string | null;
+      budget?: string | number | null;
+      githubRepoOwner?: string | null;
+      githubRepoName?: string | null;
+    };
     projectId: string;
     assignedDeveloperId?: string;
     revisions: Revision[];

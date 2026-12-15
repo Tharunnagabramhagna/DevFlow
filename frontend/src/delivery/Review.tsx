@@ -131,6 +131,12 @@ function Draft({ data: d, api, run, busy }: Actions & { data: Delivery }) {
           <label>
             Commit SHA
             <input required pattern="[0-9a-fA-F]{7,40}" name="value" />
+            {!d.project.githubRepoOwner && (
+              <small>
+                No repository linked to this project yet. Link an authorized repo in{' '}
+                <Link to={'/integrations?project=' + encodeURIComponent(d.projectId)}>Integrations</Link> to sync commits automatically, or paste a commit SHA here.
+              </small>
+            )}
           </label>
         )}
         <div className="df-actions">
@@ -210,6 +216,21 @@ export function Review(props: Actions & { data: Delivery }) {
   const { data: d, api, run, busy } = props;
   const { isClient, isDeveloper, user } = useAuth();
   const [selected, setSelected] = useState<string>();
+  const isPersonal = d.project.clientId === null && !d.project.leadDeveloperId && (d.project.budget === null || d.project.budget === undefined);
+  if (isPersonal) {
+    return (
+      <section className="df-panel df-block">
+        <span className="df-kicker"><ClipboardList aria-hidden="true" /> Personal planning</span>
+        <h1>{d.title}</h1>
+        <p>Private planning milestone. Evidence submission, client approval, and invoice previews only apply to client projects.</p>
+        <div className="df-actions">
+          <Link className="df-primary" to={`/milestones?project=${encodeURIComponent(d.projectId)}&milestone=${encodeURIComponent(d.id)}`}>
+            Open in Milestones <ArrowRight />
+          </Link>
+        </div>
+      </section>
+    );
+  }
   const current = d.revisions[0];
   const editing =
     isDeveloper &&

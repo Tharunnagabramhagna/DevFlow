@@ -270,9 +270,9 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
     <>
       <div className="df-heading df-intro">
         <div>
-          <span className="df-kicker"><FolderKanban aria-hidden="true" /> Project</span>
+          <span className="df-kicker"><FolderKanban aria-hidden="true" />{p.personal ? ' Personal project' : ' Project'}</span>
           <h1>{p.title}</h1>
-          <p>{p.members.map((m) => m.user.name).join(" · ")} &nbsp;·&nbsp; {p.currency}</p>
+          <p>{p.personal ? 'Personal project · Private planning' : `${p.members.map((m) => m.user.name).join(" · ")}  ·  ${p.currency}`}</p>
         </div>
         <div className="df-actions">
           <Link className="df-primary" to={'/milestones?project=' + encodeURIComponent(p.id)}>
@@ -360,7 +360,7 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
       <section className="df-panel df-list df-milestones" aria-labelledby="milestone-list">
         <div className="df-list-header"><h2 id="milestone-list">Milestones</h2><span className="df-count">{p.milestones.length}</span></div>
         {p.milestones.map((m) => (
-          <Link key={m.id} className="df-row" to={path + '/' + m.id}>
+          <Link key={m.id} className="df-row" to={p.personal ? '/milestones?project=' + p.id + '&milestone=' + m.id : path + '/' + m.id}>
             <span className="df-icon-box">
               {m.status === 'APPROVED' || m.status === 'PAID'
                 ? <CheckCircle2 aria-hidden="true" />
@@ -369,20 +369,20 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
             <strong>
               {m.title}
               <small>
-                {m.revisions[0]
+                {p.personal ? 'Personal plan' : m.revisions[0]
                   ? `Revision ${m.revisions[0].number}`
                   : ['APPROVED', 'PAID', 'EVIDENCE_SUBMITTED'].includes(m.status)
                     ? 'Historical record'
                     : 'Awaiting submission'}
-                {!isClient && ['PENDING', 'IN_PROGRESS', 'CHANGES_REQUESTED', 'REJECTED'].includes(m.status)
+                {!p.personal && !isClient && ['PENDING', 'IN_PROGRESS', 'CHANGES_REQUESTED', 'REJECTED'].includes(m.status)
                   ? ' · Submit evidence'
                   : isClient && ['EVIDENCE_SUBMITTED', 'AI_VERIFIED', 'CLIENT_REVIEW'].includes(m.status)
                     ? ' · Ready for review'
                     : ''}
               </small>
             </strong>
-            <Status status={m.status} />
-            <span>{money(m)}</span>
+            {p.personal ? <span className="df-pill">Planned</span> : <Status status={m.status} />}
+            <span>{p.personal ? 'Planning' : money(m)}</span>
             <ArrowRight />
           </Link>
         ))}
@@ -390,7 +390,7 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
           <p className="df-empty">
             {owner
               ? 'Add a milestone to agree on the scope and amount.'
-              : 'Waiting for the client to define the first milestone.'}
+              : p.personal ? 'Open Milestones to plan your work.' : 'Waiting for the client to define the first milestone.'}
           </p>
         )}
       </section>

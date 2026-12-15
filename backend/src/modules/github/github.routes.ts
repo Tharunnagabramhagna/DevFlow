@@ -11,6 +11,7 @@ import {
 } from './github-app-install.service';
 import { githubAppWebhookService } from './github-app-webhook.service';
 import { githubService } from './github.service';
+import { assertPersonalOwner, nonPersonalOrOwnerWhere } from '../projects/personalProject';
 
 export const githubRouter = Router();
 
@@ -20,7 +21,7 @@ async function buildEvidenceProjectScope(req: Request, user: VerifiedAccountUser
       ? req.query.projectId.trim()
       : undefined;
 
-  if (requestedProjectId && user.role !== Role.ADMIN) {
+  if (requestedProjectId) {
     const project = await prisma.project.findUnique({
       where: { id: requestedProjectId },
       include: { members: { where: { userId: user.id } } },
@@ -28,18 +29,27 @@ async function buildEvidenceProjectScope(req: Request, user: VerifiedAccountUser
     if (!project) {
       throw new NotFoundError(`Project with ID ${requestedProjectId} not found`);
     }
-    const hasAccess =
-      project.createdById === user.id ||
-      project.clientId === user.id ||
-      project.leadDeveloperId === user.id ||
-      project.members.length > 0;
-    if (!hasAccess) {
-      throw new ForbiddenError('Access denied. You do not have permission to view GitHub evidence for this project.');
+    assertPersonalOwner(project, user.id, 'Access denied. You do not have permission to view GitHub evidence for this project.');
+    if (user.role !== Role.ADMIN) {
+      const hasAccess =
+        project.createdById === user.id ||
+        project.clientId === user.id ||
+        project.leadDeveloperId === user.id ||
+        project.members.length > 0;
+      if (!hasAccess) {
+        throw new ForbiddenError('Access denied. You do not have permission to view GitHub evidence for this project.');
+      }
     }
   }
 
   if (user.role === Role.ADMIN) {
-    return requestedProjectId ? { project: { id: requestedProjectId, isArchived: false } } : undefined;
+    return {
+      project: {
+        ...(requestedProjectId ? { id: requestedProjectId } : {}),
+        isArchived: false,
+        ...nonPersonalOrOwnerWhere(user.id),
+      },
+    };
   }
 
   return {

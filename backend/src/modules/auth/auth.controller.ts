@@ -1,8 +1,45 @@
 import { Request, Response, NextFunction, CookieOptions } from 'express';
+import { Prisma } from '@prisma/client';
 import { env } from '../../config/env';
 import { authService } from './auth.service';
-import { ForbiddenError } from '../../utils/errors';
+import { AppError, ForbiddenError } from '../../utils/errors';
+import logger from '../../utils/logger';
 import { AI_SESSION_KEY_COOKIE, sessionGeminiKeyStore } from '../ai/sessionKey.store';
+
+function isDatabaseFailure(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError ||
+    err instanceof Prisma.PrismaClientInitializationError ||
+    err instanceof Prisma.PrismaClientValidationError ||
+    err instanceof Prisma.PrismaClientUnknownRequestError ||
+    err instanceof Prisma.PrismaClientRustPanicError
+  );
+}
+
+function toSafeOAuthRedirectError(err: unknown, providerLabel: string): string {
+  if (err instanceof AppError) {
+    const clean = err.message.replace(/[\r\n]+/g, ' ').trim();
+    if (
+      clean &&
+      clean.length <= 240 &&
+      !/[A-Za-z]:\\|\/(?:backend|frontend|src|node_modules)\/|prisma\./i.test(clean)
+    ) {
+      return clean;
+    }
+  }
+
+  const errObj = err && typeof err === 'object' ? (err as { name?: unknown; code?: unknown }) : {};
+  logger.error(`${providerLabel} OAuth callback failed`, {
+    provider: providerLabel.toLowerCase(),
+    errorType: typeof errObj.name === 'string' ? errObj.name : 'UnknownError',
+    ...(typeof errObj.code === 'string' ? { code: errObj.code } : {}),
+  });
+
+  if (isDatabaseFailure(err)) {
+    return 'Authentication service is temporarily unavailable. Please try again shortly.';
+  }
+  return `${providerLabel} authentication could not be completed. Please try again.`;
+}
 
 const getRefreshTokenCookieName = (): string => {
   const isProd = env.NODE_ENV === 'production';
@@ -191,11 +228,15 @@ export class AuthController {
     } catch (err) {
       const accept = req.headers.accept || '';
       if (accept.includes('text/html')) {
-        const code =
-          err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
-            ? (err as { code: string }).code
-            : 'oauth_failed';
-        res.redirect(`${env.CLIENT_URL}/#/integrations?github_error=${encodeURIComponent(code)}`);
+        const safeCode = err instanceof AppError ? err.code : 'oauth_failed';
+        if (!(err instanceof AppError)) {
+          const errObj = err && typeof err === 'object' ? (err as { name?: unknown; code?: unknown }) : {};
+          logger.error('GitHub OAuth callback failed', {
+            errorType: typeof errObj.name === 'string' ? errObj.name : 'UnknownError',
+            ...(typeof errObj.code === 'string' ? { code: errObj.code } : {}),
+          });
+        }
+        res.redirect(`${env.CLIENT_URL}/#/integrations?github_error=${encodeURIComponent(safeCode)}`);
         return;
       }
       next(err);
@@ -354,12 +395,10 @@ export class AuthController {
 
       res.clearCookie('devflow_oauth_state', { path: '/' });
       res.redirect(`${clientBase}/#/oauth/callback?code=${encodeURIComponent(exchangeCode)}`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       res.clearCookie('devflow_oauth_state', { path: '/' });
-      const failUrl = await this.buildSocialFailureRedirect(
-        state,
-        err?.message || `${providerLabel} authentication failed`
-      );
+      const safeError = toSafeOAuthRedirectError(err, providerLabel);
+      const failUrl = await this.buildSocialFailureRedirect(state, safeError);
       res.redirect(failUrl);
     }
   }

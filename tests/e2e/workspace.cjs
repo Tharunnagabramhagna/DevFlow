@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const out = 'output/playwright/';
 const common = ['/overview', '/repository-projects', '/analytics', '/integrations', '/ai-chat', '/notifications', '/settings'];
-const aliases = ['/projects', '/milestones', '/evidence', '/agents', '/verification', '/milestone-verification', '/invoices', '/payments'];
+const aliases = ['/projects', '/evidence', '/agents', '/verification', '/milestone-verification', '/invoices', '/payments'];
 const clientRoutes = ['/evidence/review', '/invoices/review', '/find-developers', '/talent-pipeline', '/analytics/financial'];
 const developerRoutes = ['/evidence/submit', '/invoices/earnings', '/payments/payouts', '/career-profile', '/opportunities', '/my-applications', '/analytics/development'];
 // Signed-in aliases intentionally open the delivery index. Guest views retain the sample tools.

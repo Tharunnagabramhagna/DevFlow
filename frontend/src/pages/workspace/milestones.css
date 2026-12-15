@@ -1,0 +1,266 @@
+.ms-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.ms-filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.3fr) minmax(180px, 1.5fr) minmax(160px, 1fr);
+  gap: 12px;
+  padding: 14px;
+  border-radius: 15px;
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line);
+  margin-bottom: 18px;
+}
+
+.ms-filters :is(select, input) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--ws-line);
+  background: var(--ws-well);
+  color: var(--ws-ink);
+  font-size: 14px;
+}
+
+.ms-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 2fr) minmax(0, 3fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.ms-list,
+.ms-detail,
+.ms-empty {
+  min-width: 0;
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line);
+  border-radius: 15px;
+  padding: clamp(16px, 2vw, 24px);
+}
+
+.ms-list {
+  display: grid;
+  gap: 10px;
+}
+
+.ms-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.ms-list-head h2,
+.ms-detail h2,
+.ms-empty h2 {
+  font-size: 16px;
+  margin: 0;
+}
+
+.ms-item {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--ws-line);
+  background: var(--ws-well);
+  color: var(--ws-ink);
+  display: grid;
+  gap: 5px;
+  cursor: pointer;
+  min-height: 44px;
+}
+
+.ms-item:hover {
+  border-color: var(--ws-edge);
+}
+
+.ms-item[aria-pressed='true'] {
+  background: var(--ws-tint);
+  border-color: var(--ws-focus);
+}
+
+.ms-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ms-item-title {
+  font-weight: 700;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.ms-muted {
+  color: var(--ws-muted);
+  font-size: 13px;
+  margin: 0;
+}
+
+.ms-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--ws-well);
+  border: 1px solid var(--ws-line);
+  color: var(--ws-ink);
+  white-space: nowrap;
+}
+
+.ms-badge[data-tone='success'] {
+  background: var(--ws-green);
+  color: var(--ws-success);
+  border-color: transparent;
+}
+
+.ms-badge[data-tone='attention'] {
+  background: var(--ws-gold);
+  color: var(--ws-attention);
+  border-color: transparent;
+}
+
+.ms-badge[data-tone='error'] {
+  background: var(--ws-red);
+  color: var(--ws-error);
+  border-color: transparent;
+}
+
+.ms-detail {
+  display: grid;
+  gap: 16px;
+}
+
+.ms-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ws-line);
+}
+
+.ms-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--ws-well);
+  border: 1px solid var(--ws-line);
+}
+
+.ms-meta-grid dt {
+  font-size: 12px;
+  color: var(--ws-muted);
+}
+
+.ms-meta-grid dd {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.ms-criteria {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.ms-criteria li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.ms-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ws-line);
+}
+
+.ms-empty {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+
+.ms-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgb(8 13 24 / 55%);
+}
+
+.ms-modal {
+  width: min(520px, 100%);
+  background: var(--ws-panel);
+  border: 1px solid var(--ws-line);
+  border-radius: 15px;
+  padding: 22px;
+  color: var(--ws-ink);
+  display: grid;
+  gap: 14px;
+}
+
+.ms-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ms-modal form {
+  display: grid;
+  gap: 12px;
+}
+
+.ms-modal label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ms-modal :is(input, select, textarea) {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--ws-line);
+  background: var(--ws-well);
+  color: var(--ws-ink);
+  font-size: 14px;
+  font-weight: 400;
+}
+
+@media (max-width: 960px) {
+  .ms-filters,
+  .ms-layout {
+    grid-template-columns: 1fr;
+  }
+}

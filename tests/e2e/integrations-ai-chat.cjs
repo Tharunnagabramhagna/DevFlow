@@ -4,11 +4,13 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
 
+// --migration13 requires a separate disposable devflow_test13 with only the first 13 migrations.
+const migration13 = process.argv.includes('--migration13');
 const db = new URL(process.env.TEST_DATABASE_URL || '');
 assert(['postgresql:', 'postgres:'].includes(db.protocol));
-assert(['127.0.0.1', 'localhost'].includes(db.hostname) && db.pathname === '/devflow_test' && !db.search);
+assert(['127.0.0.1', 'localhost'].includes(db.hostname) && db.pathname === (migration13 ? '/devflow_test13' : '/devflow_test') && !db.search);
 
-const configuredMode = process.argv.includes('--configured');
+const configuredMode = migration13 || process.argv.includes('--configured');
 const offlineMode = process.argv.includes('--offline');
 const origin = 'http://127.0.0.1:5183';
 const outputDir = 'output/playwright/release-candidate/';
@@ -23,7 +25,7 @@ const rsaKey = require('node:crypto').generateKeyPairSync('rsa', { modulusLength
   format: 'pem',
 });
 const fixtureGithubId = Math.floor(10000000 + Math.random() * 80000000);
-const dummyServerGeminiKey = 'AIzaSyDummyConfiguredAppKey000123456789';
+const dummyServerGeminiKey = randomUUID();
 
 Object.assign(process.env, {
   NODE_ENV: 'test',
@@ -31,6 +33,8 @@ Object.assign(process.env, {
   CLIENT_URL: origin,
   JWT_SECRET: randomUUID() + randomUUID(),
   ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  AI_STARTER_ALLOWANCE_PER_USER: configuredMode && !migration13 ? '2' : '0',
+  AI_GLOBAL_STARTER_CAP: configuredMode && !migration13 ? '1000000' : '0',
   AI_PROVIDER: configuredMode ? 'gemini' : 'disabled',
   AI_MODEL: configuredMode ? 'gemini-2.5-flash' : 'gemini-3.5-flash',
   ...(configuredMode ? { GEMINI_API_KEY: dummyServerGeminiKey } : {}),
@@ -48,6 +52,8 @@ Object.assign(process.env, {
 });
 
 require('../../backend/node_modules/dotenv').config = () => ({});
+// Freeze fixture settings before Prisma can discover a local dotenv file.
+const { env } = require('../../backend/dist/config/env');
 const express = require('../../backend/node_modules/express');
 
 // Intercept only GeminiProvider's SDK transport so real scrubbing, AbortSignal, timeout, and error classification execute locally with zero outbound network calls.
@@ -131,7 +137,9 @@ const { app } = require('../../backend/dist/app');
 const { prisma } = require('../../backend/dist/config/database');
 
 let paymentWrites = 0;
+let counterReads = 0;
 prisma.$use(async (params, next) => {
+  if (params.model === 'AiUsageCounter') counterReads++;
   if (params.model === 'Payment' && /create|delete|update|upsert/i.test(params.action)) {
     paymentWrites++;
     throw new Error('No payment writes permitted');
@@ -153,7 +161,7 @@ async function createSignedUpUser(browser, role, name) {
   page.setDefaultTimeout(9000);
   await page.route('**/*', (route) => {
     const reqUrl = new URL(route.request().url());
-    if (reqUrl.origin !== origin && reqUrl.origin !== 'https://github.com') {
+    if (reqUrl.origin !== origin) {
       return route.abort();
     }
     return route.continue();
@@ -193,6 +201,54 @@ async function createSignedUpUser(browser, role, name) {
     const devA = await createSignedUpUser(browser, 'developer', 'Dev Alpha');
     const devB = await createSignedUpUser(browser, 'developer', 'Dev Beta');
 
+    // 0. Regression: login/signup pages never render raw Prisma errors or paths from URL ?error=
+    const rawLeakedQuery = encodeURIComponent(
+      'Invalid `this.prisma.user.findUnique()` invocation in C:\\DevFlow\\backend\\src\\modules\\auth\\auth.service.ts:1319:49 The column `users.githubScopes` does not exist'
+    );
+    await devA.page.goto(origin + '/#/login/developer?error=' + rawLeakedQuery, { waitUntil: 'networkidle' });
+    await devA.page.getByText('Authentication service is temporarily unavailable. Please try again shortly.').waitFor();
+    const loginText = await devA.page.locator('body').innerText();
+    assert.equal(/prisma|githubScopes|auth\.service\.ts|C:\\/i.test(loginText), false);
+
+    if (migration13) {
+      const { aiChatService } = require('../../backend/dist/modules/ai/aiChat.service');
+      const { page, id } = devA;
+      assert.equal((await prisma.$queryRaw`SELECT count(*)::int AS count FROM "_prisma_migrations" WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL`)[0].count, 13);
+      assert.equal((await prisma.$queryRaw`SELECT to_regclass('public.ai_usage_counters') IS NULL AS missing`)[0].missing, true);
+      for (const [perUser, global] of [[0,0], [2,0], [0,5], [2,5]]) {
+        env.AI_STARTER_ALLOWANCE_PER_USER = perUser;
+        env.AI_GLOBAL_STARTER_CAP = global;
+        const missing = perUser > 0 && global > 0;
+        const reason = missing ? /usage counters could not be accessed/ : /both the one-time per-user allowance and the global cap must be positive/i;
+        await page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
+        await page.getByRole('button', { name: 'AI summaries' }).click();
+        await page.getByText(reason).waitFor();
+        await page.getByRole('link', { name: 'Open AI chat' }).click();
+        await page.getByText(reason).waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Send', exact: true }).isEnabled(), false);
+        await assert.rejects(aiChatService.sendMessage({id,role:'FREELANCER'}, {
+          keySource: 'server', messages: [{role:'user', content:'Local check'}],
+        }), e => e.code === (missing ? 'AI_COUNTER_UNAVAILABLE' : 'AI_STARTER_DISABLED'));
+        assert.equal(geminiCalls, 0);
+        assert.equal(counterReads > 0, missing);
+      }
+      const personal = randomUUID();
+      await page.getByRole('button', { name: 'Use my Gemini key for this session' }).click();
+      await page.getByLabel('Personal Gemini key (session only)').fill(personal);
+      await page.getByRole('button', { name: 'Use key for this session' }).click();
+      await page.getByText('Personal session key active').first().waitFor();
+      await page.getByLabel('Message Gemini').fill('Personal fixture turn');
+      await page.getByRole('button', { name: 'Send', exact: true }).click();
+      await page.getByText(/Read-only Gemini guidance from fixture/).waitFor();
+      assert.equal(geminiCalls, 1);
+      assert(lastGeminiApiKey === personal);
+      assert.equal(paymentWrites, 0);
+      assert.equal(externalProviderCalls, 0);
+      assert.deepEqual(pageErrors, []);
+      console.log('PASS migration 13, both status pages, no disabled counter reads, zero shared calls, one explicit personal turn');
+      return;
+    }
+
     // 1. Offline mode (no GitHub / Gemini credentials) checks honest unconfigured states and exits cleanly
     if (offlineMode) {
       await devA.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
@@ -222,6 +278,7 @@ async function createSignedUpUser(browser, role, name) {
       await devA.page.getByRole('link', { name: 'Open AI chat' }).click();
       await devA.page.waitForURL('**/#/ai-chat');
       await devA.page.getByText('App-managed Gemini key').waitFor();
+      await devA.page.getByText(/One-time starter allowance/i).waitFor();
       await devA.page.getByText('gemini-2.5-flash').first().waitFor();
       await devA.page.getByLabel('Message Gemini').fill('Check overridden model');
       await devA.page.getByRole('button', { name: 'Send' }).click();

@@ -222,8 +222,8 @@ export const authService = {
         const json = await res.json();
         const session = mapBackendAuthResponse(json);
 
-        // Strict Role Validation Check
-        if (session.user.role !== credentials.selectedRole) {
+        // Strict Role Validation Check (ADMIN accounts can sign in via either portal)
+        if (session.user.role !== 'ADMIN' && session.user.role !== credentials.selectedRole) {
           const expectedLabel = session.user.role === 'CLIENT' ? 'Client' : 'Developer';
           throw new Error(
             `Role mismatch: This account is registered as a ${expectedLabel}. Please select the ${expectedLabel} role option to log in.`

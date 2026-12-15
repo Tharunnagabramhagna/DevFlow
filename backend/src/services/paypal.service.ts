@@ -1,6 +1,33 @@
+import crypto from 'crypto';
 import { env } from '../config/env';
-import { BadRequestError, InternalServerError, UnauthorizedError } from '../utils/errors';
+import { AppError, BadRequestError, InternalServerError, UnauthorizedError } from '../utils/errors';
 import logger from '../utils/logger';
+
+export type PayPalSetupStatus = 'not_configured' | 'unverified' | 'verified' | 'failed';
+
+export interface PayPalSetupState {
+  status: PayPalSetupStatus;
+  label: 'Not configured' | 'Configured but unverified' | 'Verified in Sandbox' | 'Setup failed';
+  sandboxEndpoint: boolean;
+  invoiceSendingDisabled: true;
+  verifiedAt: string | null;
+  diagnostic: string | null;
+}
+
+const SANDBOX_ALLOWED_ORIGINS = new Set([
+  'https://api-m.sandbox.paypal.com',
+  'https://api.sandbox.paypal.com',
+]);
+
+export function isPayPalSandboxUrl(urlString?: string): boolean {
+  if (!urlString) return false;
+  try {
+    const url = new URL(urlString);
+    return SANDBOX_ALLOWED_ORIGINS.has(url.origin) && url.href === url.origin + '/';
+  } catch {
+    return false;
+  }
+}
 
 export interface PayPalOAuthToken {
   access_token: string;
@@ -51,15 +78,60 @@ export interface VerifyWebhookParams {
 }
 
 export class PayPalService {
-  private baseUrl: string;
-  private clientId?: string;
-  private clientSecret?: string;
+  private clientIdOverride?: string;
+  private clientSecretOverride?: string;
+  private baseUrlOverride?: string;
   private cachedToken: PayPalOAuthToken | null = null;
+  private cachedFingerprint: string | null = null;
+  private verificationState: {
+    fingerprint: string;
+    status: 'verified' | 'failed';
+    verifiedAt: string | null;
+    diagnostic: string | null;
+  } | null = null;
 
-  constructor() {
-    this.baseUrl = env.PAYPAL_BASE_URL || 'https://api-m.sandbox.paypal.com';
-    this.clientId = env.PAYPAL_CLIENT_ID;
-    this.clientSecret = env.PAYPAL_CLIENT_SECRET;
+  get baseUrl(): string {
+    return this.baseUrlOverride !== undefined
+      ? this.baseUrlOverride
+      : env.PAYPAL_BASE_URL || 'https://api-m.sandbox.paypal.com';
+  }
+
+  set baseUrl(value: string) {
+    this.baseUrlOverride = value;
+  }
+
+  get clientId(): string | undefined {
+    return this.clientIdOverride !== undefined ? this.clientIdOverride : env.PAYPAL_CLIENT_ID;
+  }
+
+  set clientId(value: string | undefined) {
+    this.clientIdOverride = value;
+  }
+
+  get clientSecret(): string | undefined {
+    return this.clientSecretOverride !== undefined
+      ? this.clientSecretOverride
+      : env.PAYPAL_CLIENT_SECRET;
+  }
+
+  set clientSecret(value: string | undefined) {
+    this.clientSecretOverride = value;
+  }
+
+  private getConfig(): { baseUrl: string; clientId?: string; clientSecret?: string } {
+    return {
+      baseUrl: this.baseUrl,
+      clientId: this.clientId,
+      clientSecret: this.clientSecret,
+    };
+  }
+
+  private getConfigFingerprint(): string {
+    const { baseUrl, clientId, clientSecret } = this.getConfig();
+    return crypto
+      .createHash('sha256')
+      .update(`${clientId?.trim() || ''}:${clientSecret?.trim() || ''}:${baseUrl}`)
+      .digest('hex');
   }
 
   /**
@@ -67,8 +139,9 @@ export class PayPalService {
    * Rejects undefined, empty strings, whitespace-only values, and template/example placeholders.
    */
   isConfigured(): boolean {
-    const id = this.clientId?.trim();
-    const secret = this.clientSecret?.trim();
+    const { clientId, clientSecret } = this.getConfig();
+    const id = clientId?.trim();
+    const secret = clientSecret?.trim();
 
     if (!id || !secret) {
       return false;
@@ -92,12 +165,161 @@ export class PayPalService {
     return true;
   }
 
+  getSetupState(): PayPalSetupState {
+    const { baseUrl } = this.getConfig();
+    const sandboxEndpoint = isPayPalSandboxUrl(baseUrl);
+    if (!this.isConfigured()) {
+      return {
+        status: 'not_configured',
+        label: 'Not configured',
+        sandboxEndpoint,
+        invoiceSendingDisabled: true,
+        verifiedAt: null,
+        diagnostic: null,
+      };
+    }
+
+    const fingerprint = this.getConfigFingerprint();
+    if (this.verificationState && this.verificationState.fingerprint === fingerprint) {
+      return {
+        status: this.verificationState.status,
+        label: this.verificationState.status === 'verified' ? 'Verified in Sandbox' : 'Setup failed',
+        sandboxEndpoint,
+        invoiceSendingDisabled: true,
+        verifiedAt: this.verificationState.verifiedAt,
+        diagnostic: this.verificationState.diagnostic,
+      };
+    }
+
+    return {
+      status: 'unverified',
+      label: 'Configured but unverified',
+      sandboxEndpoint,
+      invoiceSendingDisabled: true,
+      verifiedAt: null,
+      diagnostic: sandboxEndpoint
+        ? null
+        : 'Configured PAYPAL_BASE_URL is not a PayPal Sandbox endpoint.',
+    };
+  }
+
+  /**
+   * Admin-only explicit PayPal Sandbox connectivity check.
+   * Refuses live endpoints, performs OAuth client-credentials verification only,
+   * never creates or sends invoices or moves money, and never returns or logs secrets.
+   */
+  async verifySandboxConnection(): Promise<PayPalSetupState> {
+    const { baseUrl, clientId, clientSecret } = this.getConfig();
+    const fingerprint = this.getConfigFingerprint();
+
+    if (!this.isConfigured()) {
+      throw new AppError(
+        503,
+        'PAYPAL_NOT_CONFIGURED',
+        'PayPal Sandbox credentials are not configured on this server.'
+      );
+    }
+
+    if (!isPayPalSandboxUrl(baseUrl)) {
+      const diagnostic = 'Live PayPal endpoints are refused. Set PAYPAL_BASE_URL to https://api-m.sandbox.paypal.com.';
+      this.verificationState = {
+        fingerprint,
+        status: 'failed',
+        verifiedAt: null,
+        diagnostic,
+      };
+      throw new AppError(400, 'PAYPAL_LIVE_MODE_REFUSED', diagnostic);
+    }
+
+    const authHeader = Buffer.from(`${clientId!.trim()}:${clientSecret!.trim()}`).toString('base64');
+
+    try {
+      const endpoint = new URL('/v1/oauth2/token', baseUrl);
+      const response = await fetch(endpoint.href, {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: 'grant_type=client_credentials',
+        signal: AbortSignal.timeout(10000),
+      });
+
+      if (!response.ok) {
+        const diagnostic =
+          response.status === 401 || response.status === 403
+            ? 'PayPal Sandbox rejected the configured client credentials. Check PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET.'
+            : `PayPal Sandbox returned HTTP ${response.status} during OAuth check.`;
+        this.verificationState = {
+          fingerprint,
+          status: 'failed',
+          verifiedAt: null,
+          diagnostic,
+        };
+        logger.warn('PayPal Sandbox verification rejected', { status: response.status });
+        throw new AppError(
+          response.status === 401 || response.status === 403 ? 401 : 502,
+          'PAYPAL_SANDBOX_AUTH_FAILED',
+          diagnostic
+        );
+      }
+
+      const data = (await response.json()) as { access_token?: string };
+      if (typeof data?.access_token !== 'string' || !data.access_token.trim()) {
+        const diagnostic = 'PayPal Sandbox OAuth response did not include an access token.';
+        this.verificationState = {
+          fingerprint,
+          status: 'failed',
+          verifiedAt: null,
+          diagnostic,
+        };
+        throw new AppError(502, 'PAYPAL_SANDBOX_INVALID_RESPONSE', diagnostic);
+      }
+
+      const verifiedAt = new Date().toISOString();
+      this.verificationState = {
+        fingerprint,
+        status: 'verified',
+        verifiedAt,
+        diagnostic: null,
+      };
+      return this.getSetupState();
+    } catch (err) {
+      if (err instanceof AppError) {
+        throw err;
+      }
+      const diagnostic = 'Unable to reach the PayPal Sandbox OAuth endpoint. Verify network connectivity and retry.';
+      this.verificationState = {
+        fingerprint,
+        status: 'failed',
+        verifiedAt: null,
+        diagnostic,
+      };
+      logger.warn('PayPal Sandbox connection check failed');
+      throw new AppError(502, 'PAYPAL_SANDBOX_UNREACHABLE', diagnostic);
+    }
+  }
+
+  clearVerificationStateForTests(): void {
+    this.verificationState = null;
+    this.cachedToken = null;
+    this.cachedFingerprint = null;
+  }
+
   /**
    * Acquires or reuses an OAuth 2.0 access token with an expiration buffer.
    */
   async getAccessToken(): Promise<string> {
+    const { baseUrl, clientId, clientSecret } = this.getConfig();
+    const fingerprint = this.getConfigFingerprint();
+
     // Return cached token if valid (with 60-second safety buffer)
-    if (this.cachedToken && Date.now() < this.cachedToken.expires_at - 60000) {
+    if (
+      this.cachedToken &&
+      this.cachedFingerprint === fingerprint &&
+      Date.now() < this.cachedToken.expires_at - 60000
+    ) {
       return this.cachedToken.access_token;
     }
 
@@ -109,10 +331,10 @@ export class PayPalService {
       throw new InternalServerError('PayPal API credentials are not configured');
     }
 
-    const authHeader = Buffer.from(`${this.clientId}:${this.clientSecret}`).toString('base64');
+    const authHeader = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
 
     try {
-      const response = await fetch(`${this.baseUrl}/v1/oauth2/token`, {
+      const response = await fetch(`${baseUrl}/v1/oauth2/token`, {
         method: 'POST',
         headers: {
           Authorization: `Basic ${authHeader}`,
@@ -128,6 +350,7 @@ export class PayPalService {
       }
 
       const data = (await response.json()) as { access_token: string; token_type: string; expires_in: number };
+      this.cachedFingerprint = fingerprint;
       this.cachedToken = {
         access_token: data.access_token,
         token_type: data.token_type,

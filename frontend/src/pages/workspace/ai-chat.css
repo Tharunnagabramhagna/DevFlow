@@ -73,7 +73,8 @@
   font-weight: 600;
 }
 
-.ai-chat-sidebar select {
+.ai-chat-sidebar select,
+.ai-chat-byok-form input {
   width: 100%;
   min-height: 44px;
   padding: 8px 10px;
@@ -83,6 +84,15 @@
   color: var(--ws-ink);
   font-size: 14px;
   font-weight: 400;
+}
+
+.ai-chat-byok-form {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--ws-line);
+  border-radius: 10px;
+  background: var(--ws-panel);
 }
 
 .ai-chat-check {

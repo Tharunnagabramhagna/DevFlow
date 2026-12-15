@@ -569,7 +569,7 @@ export class ResumeService {
     }
 
     try {
-      const aiResult = await aiOrchestrator.parseResumeDocument({
+      const aiResult = await aiOrchestrator.parseResumeDocument(userId, {
         fileName: resume.file?.originalName || 'resume',
         mimeType: resume.file?.detectedMimeType || 'text/plain',
         extractedText: text,

@@ -813,7 +813,17 @@ Review the database resources and Prisma configuration before applying database 
 
 Use appropriate development credentials for GitHub, the configured AI provider, and PayPal.
 
-PayPal sandbox credentials should be used during development and testing.
+Server-side environment files are loaded in priority order by `backend/src/config/env.ts`: `backend/.env` first, then root `.env` (using placeholders from `.env.example`; never commit real credentials). Restart the backend (`npm run dev`) after editing `.env` values.
+
+- **PayPal Sandbox (Admin-verified preview only; invoice dispatch remains disabled)**:
+  - Create a Sandbox REST app in the [PayPal Developer Sandbox Dashboard](https://developer.paypal.com/dashboard/applications/sandbox).
+  - Set placeholders on the server: `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_BASE_URL=https://api-m.sandbox.paypal.com`, and optional `PAYPAL_WEBHOOK_ID`.
+  - Signed-in admins can run **Test Sandbox connection** inside **Integrations → PayPal** (`POST /api/payments/paypal/test-sandbox`), which only checks Sandbox OAuth credentials and refuses live PayPal URLs.
+- **Google Gemini Cloud Chat**:
+  - Set `AI_PROVIDER=gemini`, `GEMINI_API_KEY`, and `AI_MODEL` (default `gemini-3.5-flash`).
+  - Shared Gemini is off by default. Both `AI_STARTER_ALLOWANCE_PER_USER` (one-time per account) and `AI_GLOBAL_STARTER_CAP` (database-wide) must be positive. Either zero disables shared requests and skips the counter table. Apply [migration 14](docs/LOCAL_MIGRATION_14.md) before enabling both. Missing or inaccessible counters block shared requests.
+  - Counters persist across restarts and key changes. There is no scheduled reset. Each shared chat turn and each structured Gemini attempt (including retries) reserves both slots atomically. Definite chat provider rejections and pre-send cancellations release it. Timeouts, cancellations after sending and uncertain delivery still count. Personal turns require explicit session key selection and consume no starter capacity.
+  - When shared access is disabled, unavailable or exhausted, signed-in users can supply a session-only personal Gemini key in **Integrations** or **AI Chat** (held only in server memory; Google may apply usage charges to their key).
 
 ### 7. Start the Application
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Bell, Bot, Briefcase, BarChart3, ChevronDown, CircleCheck, ClipboardList, CreditCard,
+  Bell, Bot, Briefcase, BarChart3, CircleCheck, ClipboardList, CreditCard,
   FileBadge2, FileCode, FileText, FolderKanban, GitBranch, LayoutDashboard, LogOut, Menu,
   Moon, PanelLeftClose, PanelLeftOpen, Plug, Settings, ShieldCheck, Sparkles, Sun,
   UserCheck, UserSearch, X, type LucideIcon,
@@ -17,7 +17,7 @@ export function Sidebar() {
   const { isSidebarCollapsed: collapsed, toggleSidebar, isMobileOpen, closeMobileSidebar } = useSidebar();
   const { user, isGuest, isClient, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   const close = useRef<HTMLButtonElement>(null);
   const role = isClient ? 'Client' : 'Developer';
@@ -45,14 +45,19 @@ export function Sidebar() {
     ? [['/dashboard', 'Dashboard', LayoutDashboard], ['/projects', 'My projects', FolderKanban]]
     : [['/dashboard', 'Projects', FolderKanban], ['/overview', 'Overview', LayoutDashboard],
        ['/repository-projects', 'Repositories', GitBranch]];
-  const delivery: Entry[] = [
-    ['/milestones', 'Milestones', CircleCheck],
-    ['/evidence', isClient ? 'Evidence review' : 'Submit evidence', FileCode],
-    ['/agents', 'AI verification agents', Sparkles],
-    ['/verification', 'Verification results', ShieldCheck],
-    ['/invoices', isClient ? 'Invoices' : 'Invoices / earnings', FileText],
-    ['/payments', isClient ? 'Payments' : 'Payments / payouts', CreditCard],
-  ];
+  const delivery: Entry[] = isGuest
+    ? [
+        ['/milestones', 'Milestones', CircleCheck],
+        ['/evidence', isClient ? 'Evidence review' : 'Submit evidence', FileCode],
+        ['/agents', 'AI verification agents', Sparkles],
+        ['/verification', 'Verification results', ShieldCheck],
+        ['/invoices', isClient ? 'Invoices' : 'Invoices / earnings', FileText],
+        ['/payments', isClient ? 'Payments' : 'Payments / payouts', CreditCard],
+      ]
+    : [
+        ['/milestones', 'Milestones', CircleCheck],
+        [isClient ? '/milestones?status=review' : '/milestones?status=active', isClient ? 'Evidence review' : 'Submit evidence', FileCode],
+      ];
   const marketplace: Entry[] = isClient
     ? [['/find-developers', 'Find developers', UserSearch], ['/talent-pipeline', 'Talent pipeline', UserCheck]]
     : [['/career-profile', 'Resume studio', FileBadge2], ['/opportunities', 'Find opportunities', Briefcase],
@@ -64,12 +69,17 @@ export function Sidebar() {
   ];
 
   function entry([path, label, Icon]: Entry) {
-    const current = pathname === path || pathname.startsWith(path + '/') ||
-      (path === '/dashboard' && !isGuest && /^\/(delivery|projects)(\/|$)/.test(pathname)) ||
-      (path.startsWith('/analytics') && pathname === '/analytics') ||
-      (path === '/verification' && pathname === '/milestone-verification');
+    const cleanPath = path.split('?')[0];
+    const hasStatusQuery = Boolean(search && new URLSearchParams(search).has('status'));
+    const current = path.includes('?')
+      ? pathname + (search || '') === path
+      : ((pathname === cleanPath && !(cleanPath === '/milestones' && hasStatusQuery)) ||
+          pathname.startsWith(cleanPath + '/') ||
+          (cleanPath === '/dashboard' && !isGuest && /^\/(delivery|projects)(\/|$)/.test(pathname)) ||
+          (cleanPath.startsWith('/analytics') && pathname === '/analytics') ||
+          (cleanPath === '/verification' && pathname === '/milestone-verification'));
     return (
-      <Link key={path} to={path} aria-current={current ? 'page' : undefined} title={label}
+      <Link key={label} to={path} aria-current={current ? 'page' : undefined} title={label}
         aria-label={label} onClick={closeMobileSidebar}>
         <Icon /><span>{label}</span>
       </Link>
@@ -90,15 +100,7 @@ export function Sidebar() {
       </div>
       <div className="ws-links">
         <section><h2>Workspace</h2>{workspace.map(entry)}</section>
-        {isGuest ? <section><h2>Delivery</h2>{delivery.map(entry)}</section> : (
-          <details className="ws-shortcuts">
-            <summary aria-label="Delivery shortcuts" title="Delivery shortcuts">
-              <CircleCheck /><span>Delivery shortcuts</span><ChevronDown />
-            </summary>
-            <p>Select a project to open its milestones and delivery tools.</p>
-            {delivery.map(entry)}
-          </details>
-        )}
+        <section><h2>Delivery</h2>{delivery.map(entry)}</section>
         <section><h2>Marketplace</h2>{marketplace.map(entry)}</section>
         <section><h2>Tools</h2>{tools.map(entry)}</section>
       </div>

@@ -274,16 +274,19 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
           <h1>{p.title}</h1>
           <p>{p.members.map((m) => m.user.name).join(" · ")} &nbsp;·&nbsp; {p.currency}</p>
         </div>
-        {owner && (
-          <div className="df-actions">
-            {p.createdById === user?.id && (
-              <button onClick={() => setForm('invite')}>Invite developer</button>
-            )}
+        <div className="df-actions">
+          <Link className="df-primary" to={'/milestones?project=' + encodeURIComponent(p.id)}>
+            <ClipboardList aria-hidden="true" /> View milestones
+          </Link>
+          {owner && p.createdById === user?.id && (
+            <button onClick={() => setForm('invite')}>Invite developer</button>
+          )}
+          {owner && (
             <button className="df-primary" onClick={() => setForm('create')}>
               <Plus /> New milestone
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
       {form === 'invite' && (
         <form
@@ -365,7 +368,18 @@ function ProjectView({ project: p, api, run, busy }: Actions & { project: Projec
             </span>
             <strong>
               {m.title}
-              <small>{m.revisions[0] ? 'Revision ' + m.revisions[0].number : ['APPROVED', 'PAID', 'EVIDENCE_SUBMITTED'].includes(m.status) ? 'Historical record' : 'Awaiting submission'}</small>
+              <small>
+                {m.revisions[0]
+                  ? `Revision ${m.revisions[0].number}`
+                  : ['APPROVED', 'PAID', 'EVIDENCE_SUBMITTED'].includes(m.status)
+                    ? 'Historical record'
+                    : 'Awaiting submission'}
+                {!isClient && ['PENDING', 'IN_PROGRESS', 'CHANGES_REQUESTED', 'REJECTED'].includes(m.status)
+                  ? ' · Submit evidence'
+                  : isClient && ['EVIDENCE_SUBMITTED', 'AI_VERIFIED', 'CLIENT_REVIEW'].includes(m.status)
+                    ? ' · Ready for review'
+                    : ''}
+              </small>
             </strong>
             <Status status={m.status} />
             <span>{money(m)}</span>

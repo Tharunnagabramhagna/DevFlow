@@ -1,3 +1,5 @@
+import { counterUnavailable, releaseStarterSlot, reserveStarterSlot, starterBlocked, starterDisabled, starterLimits } from './starterAllowance';
+import crypto from 'crypto';
 import { Role } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '../../config/database';
@@ -39,6 +41,7 @@ export const AiChatRequestSchema = z
       )
       .min(1, 'At least one message is required.')
       .max(AI_CHAT_MAX_MESSAGES, `Conversation history is limited to ${AI_CHAT_MAX_MESSAGES} messages.`),
+    keySource: z.enum(['server', 'session']).optional(),
     projectId: z.string().uuid('Invalid project identifier.').optional(),
     includeContext: z
       .object({
@@ -93,29 +96,110 @@ export function buildAiChatSystemInstruction(contextBlock?: string | null): stri
   return base.join('\n\n');
 }
 
-export class AiChatService {
-  getStatus(userId: string, sessionKeyCookie?: string) {
-    const serverConfigured = hasServerGeminiKey();
-    const sessionStatus = serverConfigured
-      ? { active: false, expiresAt: null }
-      : sessionGeminiKeyStore.getStatus(sessionKeyCookie, userId);
+export interface StarterAllowanceStatus {
+  enabled: boolean;
+  blockedReason: string | null;
+  perUserLimit: number;
+  used: number;
+  remaining: number | null;
+  userExhausted: boolean;
+  globalCapEnabled: boolean;
+  globalRemaining: number | null;
+  globalExhausted: boolean;
+}
 
-    const activeKeySource: 'server' | 'session' | 'none' = serverConfigured
-      ? 'server'
-      : sessionStatus.active
-        ? 'session'
+export class AiChatService {
+  private serverHealthState: {
+    fingerprint: string;
+    verified: boolean;
+    quotaExhausted: boolean;
+  } | null = null;
+
+  private getServerConfigFingerprint(): string {
+    return crypto
+      .createHash('sha256')
+      .update(`${env.AI_PROVIDER}:${env.GEMINI_API_KEY || ''}:${env.AI_MODEL}`)
+      .digest('hex');
+  }
+
+  private getServerHealthSnapshot(): { verified: boolean; quotaExhausted: boolean } {
+    if (!hasServerGeminiKey()) {
+      return { verified: false, quotaExhausted: false };
+    }
+    const fingerprint = this.getServerConfigFingerprint();
+    if (!this.serverHealthState || this.serverHealthState.fingerprint !== fingerprint) {
+      return { verified: false, quotaExhausted: false };
+    }
+    return {
+      verified: this.serverHealthState.verified,
+      quotaExhausted: this.serverHealthState.quotaExhausted,
+    };
+  }
+
+  clearHealthStateForTests(): void {
+    this.serverHealthState = null;
+  }
+
+  async getStarterAllowance(userId: string): Promise<StarterAllowanceStatus> {
+    const unavailable = (blockedReason: string | null): StarterAllowanceStatus => ({
+      enabled: false, blockedReason, perUserLimit: 0, used: 0, remaining: null,
+      userExhausted: false, globalCapEnabled: false, globalRemaining: null, globalExhausted: false,
+    });
+    if (!hasServerGeminiKey()) return unavailable(null);
+    const limits = starterLimits();
+    // Migration 13 has no counter table. Disabled access never queries it.
+    if (!limits) return unavailable(starterDisabled);
+
+    const userScope = `user:${userId}`;
+    try {
+      const rows = await prisma.aiUsageCounter.findMany({
+        where: { scope: { in: [userScope, 'global'] } },
+        select: { scope: true, usedCount: true },
+      });
+      const used = rows.find(row => row.scope === userScope)?.usedCount ?? 0;
+      const globalUsed = rows.find(row => row.scope === 'global')?.usedCount ?? 0;
+      const remaining = Math.max(0, limits.perUserLimit - used);
+      const globalRemaining = Math.max(0, limits.globalLimit - globalUsed);
+      return {
+        enabled: true, blockedReason: null, perUserLimit: limits.perUserLimit, used, remaining,
+        userExhausted: remaining === 0, globalCapEnabled: true, globalRemaining,
+        globalExhausted: globalRemaining === 0,
+      };
+    } catch {
+      return unavailable(counterUnavailable);
+    }
+  }
+
+  async getStatus(userId: string, sessionKeyCookie?: string) {
+    const serverConfigured = hasServerGeminiKey();
+    const serverHealth = this.getServerHealthSnapshot();
+    const starterAllowance = await this.getStarterAllowance(userId);
+    const sharedQuotaUnavailable = serverHealth.quotaExhausted || starterAllowance.globalExhausted;
+    const starterExhausted = starterAllowance.userExhausted;
+    const byokAllowed = !starterAllowance.enabled || starterExhausted || sharedQuotaUnavailable;
+
+    const sessionStatus = byokAllowed
+      ? sessionGeminiKeyStore.getStatus(sessionKeyCookie, userId)
+      : { active: false, expiresAt: null };
+
+    const activeKeySource: 'server' | 'session' | 'none' = sessionStatus.active
+      ? 'session'
+      : !byokAllowed
+        ? 'server'
         : 'none';
 
     return {
       serverConfigured,
       aiProviderMode: env.AI_PROVIDER,
       model: env.AI_MODEL,
-      providerHealthVerified: false,
+      providerHealthVerified: serverHealth.verified,
+      sharedQuotaUnavailable,
+      starterAllowance,
       sessionStoreScope: 'single-instance-memory',
-      byokAllowed: !serverConfigured,
+      byokAllowed,
       sessionKeyActive: sessionStatus.active,
       sessionKeyExpiresAt: sessionStatus.expiresAt,
-      staleSessionCookie: Boolean(!serverConfigured && sessionKeyCookie && !sessionStatus.active),
+      staleSessionCookie: Boolean(byokAllowed && sessionKeyCookie && !sessionStatus.active),
       activeKeySource,
       limits: {
         maxMessageChars: AI_CHAT_MAX_MESSAGE_CHARS,
@@ -127,10 +211,10 @@ export class AiChatService {
     };
   }
 
-  saveSessionKey(userId: string, apiKey: string) {
-    if (hasServerGeminiKey()) {
+  async saveSessionKey(userId: string, apiKey: string) {
+    if (!(await this.getStatus(userId)).byokAllowed) {
       throw new ConflictError(
-        'An app-managed Gemini key is already configured on this server. Personal session keys are disabled.',
+        'Personal session keys are disabled while shared starter capacity is available.',
         undefined,
         'AI_APP_KEY_CONFIGURED'
       );
@@ -268,18 +352,54 @@ export class AiChatService {
     sessionKeyCookie: string | undefined,
     signal?: AbortSignal
   ) {
-    const serverConfigured = hasServerGeminiKey();
-    const keySource: 'server' | 'session' | 'none' = serverConfigured
-      ? 'server'
-      : sessionGeminiKeyStore.resolve(sessionKeyCookie, user.id)
-        ? 'session'
+    const {
+      serverConfigured, providerHealthVerified, starterAllowance: starterBefore, sharedQuotaUnavailable, byokAllowed,
+    } = await this.getStatus(user.id);
+    // A cookie proves the key exists, not that the user selected it for this turn.
+    const sessionKey = dto.keySource === 'session' && byokAllowed
+      ? sessionGeminiKeyStore.resolve(sessionKeyCookie, user.id)
+      : null;
+    if (dto.keySource === 'session' && !sessionKey) {
+      throw new ConflictError('Your personal key is no longer active. Check the key source before retrying.',
+        undefined, 'AI_KEY_SOURCE_CHANGED');
+    }
+
+    if (!sessionKey && starterBefore.blockedReason) throw starterBlocked(starterBefore.blockedReason);
+    if (!sessionKey && serverConfigured && starterBefore.userExhausted) {
+      throw new AppError(
+        429,
+        'AI_STARTER_EXHAUSTED',
+        'Your starter allowance is used up. You can use your personal Gemini key for this session.'
+      );
+    }
+
+    if (!sessionKey && serverConfigured && starterBefore.globalExhausted) {
+      throw new AppError(
+        429,
+        'AI_GLOBAL_CAP_EXCEEDED',
+        "DevFlow's shared Gemini quota is unavailable right now. You can use your personal Gemini key for this session."
+      );
+    }
+
+    if (!sessionKey && serverConfigured && sharedQuotaUnavailable) {
+      throw new AppError(
+        429,
+        'AI_QUOTA_EXCEEDED',
+        "DevFlow's shared Gemini quota is unavailable right now. You can use your personal Gemini key for this session."
+      );
+    }
+
+    const keySource: 'server' | 'session' | 'none' = sessionKey
+      ? 'session'
+      : serverConfigured
+        ? 'server'
         : 'none';
 
     const resolvedKey =
-      keySource === 'server'
-        ? env.GEMINI_API_KEY!
-        : keySource === 'session'
-          ? sessionGeminiKeyStore.resolve(sessionKeyCookie, user.id)
+      keySource === 'session'
+        ? sessionKey
+        : keySource === 'server'
+          ? env.GEMINI_API_KEY!
           : null;
 
     if (!resolvedKey || keySource === 'none') {
@@ -287,8 +407,8 @@ export class AiChatService {
         503,
         'AI_NOT_CONFIGURED',
         sessionKeyCookie
-          ? 'Your personal Gemini session key is no longer in server memory (it may have expired, been cleared, or reached another API instance after a restart). Re-enter your key in Integrations.'
-          : 'Gemini is not configured on this server. Add GEMINI_API_KEY or set a session key in Integrations.'
+          ? 'Your personal Gemini session key is no longer in server memory (it may have expired, been cleared, or reached another API instance after a restart). Re-enter your key below or in Integrations.'
+          : 'Gemini is not configured on this server. Supply a personal key for this session.'
       );
     }
 
@@ -312,16 +432,69 @@ export class AiChatService {
 
     const provider = new GeminiProvider(resolvedKey, env.AI_MODEL);
     const systemInstruction = buildAiChatSystemInstruction(contextBlock);
-    const result = await provider.generateChatReply({
-      messages: dto.messages,
-      systemInstruction,
-      options: { signal },
-    });
+    const fingerprint = this.getServerConfigFingerprint();
+    if (signal?.aborted) throw new AppError(499, 'AI_REQUEST_ABORTED', 'AI request was cancelled.');
+
+    if (keySource === 'server') await reserveStarterSlot(user.id);
+
+    // Cancellation while waiting on the database is still safe to refund.
+    if (signal?.aborted) {
+      if (keySource === 'server') await releaseStarterSlot(user.id);
+      throw new AppError(499, 'AI_REQUEST_ABORTED', 'AI request was cancelled.');
+    }
+    let result;
+    try {
+      result = await provider.generateChatReply({
+        messages: dto.messages,
+        systemInstruction,
+        options: { signal },
+      });
+    } catch (err) {
+      // After dispatch, only a definite rejection is refundable. Timeouts, disconnects
+      // and ambiguous failures can still represent processed requests.
+      if (err instanceof AppError && ['AI_INVALID_KEY', 'AI_RATE_LIMITED', 'AI_QUOTA_EXCEEDED', 'AI_NOT_CONFIGURED'].includes(err.code)) {
+        if (keySource === 'server') await releaseStarterSlot(user.id);
+      }
+      if (keySource === 'server' && err instanceof AppError) {
+        if (err.code === 'AI_QUOTA_EXCEEDED') {
+          this.serverHealthState = {
+            fingerprint,
+            verified: false,
+            quotaExhausted: true,
+          };
+          throw new AppError(
+            429,
+            'AI_QUOTA_EXCEEDED',
+            "DevFlow's shared Gemini quota is unavailable right now. You can use your personal Gemini key for this session."
+          );
+        }
+        if (err.code === 'AI_INVALID_KEY') {
+          this.serverHealthState = {
+            fingerprint,
+            verified: false,
+            quotaExhausted: false,
+          };
+        }
+      }
+      throw err;
+    }
+
+    if (keySource === 'server') {
+      this.serverHealthState = {
+        fingerprint,
+        verified: true,
+        quotaExhausted: false,
+      };
+    }
+
+    const starterAllowance = await this.getStarterAllowance(user.id);
 
     return {
       reply: result.reply,
       model: result.modelName,
       keySource,
+      providerHealthVerified: keySource === 'server' ? true : providerHealthVerified,
+      starterAllowance,
       latencyMs: result.latencyMs,
       usage: {
         promptTokens: result.promptTokens ?? null,

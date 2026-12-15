@@ -43,10 +43,10 @@ function getSessionKeyCookieOptions() {
 aiChatRouter.use(authenticate, requireNonGuest);
 
 // GET /api/ai/chat/status — Report Gemini configuration, model, limits, and active key source (never exposes keys)
-aiChatRouter.get('/status', (req: Request, res: Response, next: NextFunction) => {
+aiChatRouter.get('/status', async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = assertVerifiedUser(req);
-    const { staleSessionCookie, ...status } = aiChatService.getStatus(
+    const { staleSessionCookie, ...status } = await aiChatService.getStatus(
       user.id,
       req.cookies?.[AI_SESSION_KEY_COOKIE]
     );
@@ -76,11 +76,11 @@ aiChatRouter.get('/projects', async (req: Request, res: Response, next: NextFunc
 });
 
 // POST /api/ai/chat/session-key — Store user's optional Gemini API key in short-lived server-side session memory only
-aiChatRouter.post('/session-key', validateTrustedOrigin, (req: Request, res: Response, next: NextFunction) => {
+aiChatRouter.post('/session-key', validateTrustedOrigin, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const user = assertVerifiedUser(req);
     const { apiKey } = SessionGeminiKeySchema.parse(req.body || {});
-    const { sessionId, expiresAt } = aiChatService.saveSessionKey(user.id, apiKey);
+    const { sessionId, expiresAt } = await aiChatService.saveSessionKey(user.id, apiKey);
     res.cookie(AI_SESSION_KEY_COOKIE, sessionId, getSessionKeyCookieOptions());
     res.set('Cache-Control', 'private, no-store').status(200).json({
       active: true,
@@ -116,7 +116,7 @@ aiChatRouter.post('/', aiChatRateLimiter, async (req: Request, res: Response, ne
       abortController.abort();
     }
   };
-  req.on('close', handleClose);
+  res.on('close', handleClose);
 
   try {
     const user = assertVerifiedUser(req);
@@ -135,6 +135,6 @@ aiChatRouter.post('/', aiChatRateLimiter, async (req: Request, res: Response, ne
       next(err);
     }
   } finally {
-    req.off('close', handleClose);
+    res.off('close', handleClose);
   }
 });

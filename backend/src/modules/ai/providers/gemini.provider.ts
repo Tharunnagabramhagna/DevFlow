@@ -1,3 +1,4 @@
+import { reserveStarterSlot } from '../starterAllowance';
 import { GoogleGenAI } from '@google/genai';
 import { z } from 'zod';
 import { IAIProvider, AIProviderOptions, AIProviderResponse } from './ai.provider.interface';
@@ -48,16 +49,32 @@ function classifyGeminiChatError(err: unknown, timeoutMs: number, aborted: boole
     );
   }
 
-  if (
-    status === 429 ||
-    lower.includes('resource_exhausted') ||
+  const isQuotaExhausted =
+    lower.includes('exceeded your current quota') ||
+    lower.includes('insufficient_quota') ||
     lower.includes('quota') ||
-    lower.includes('rate limit')
-  ) {
+    lower.includes('billing') ||
+    lower.includes('daily limit');
+
+  if (isQuotaExhausted) {
     return new AppError(
       429,
       'AI_QUOTA_EXCEEDED',
-      'Gemini quota or rate limit exceeded. Wait a moment and retry.'
+      'Gemini API quota is unavailable or exhausted for the active key.'
+    );
+  }
+
+  if (
+    status === 429 ||
+    lower.includes('resource_exhausted') ||
+    lower.includes('rate limit') ||
+    lower.includes('rate_limit') ||
+    lower.includes('too many requests')
+  ) {
+    return new AppError(
+      429,
+      'AI_RATE_LIMITED',
+      'Gemini temporary rate limit reached. Wait a moment and retry.'
     );
   }
 
@@ -81,8 +98,8 @@ export class GeminiProvider implements IAIProvider {
   private client: GoogleGenAI | null = null;
   private modelName: string;
 
-  constructor(apiKey?: string, modelName?: string) {
-    const key = apiKey !== undefined ? apiKey : env.GEMINI_API_KEY;
+  constructor(apiKey: string, modelName?: string) {
+    const key = apiKey;
     this.modelName = modelName || env.AI_MODEL || 'gemini-3.5-flash';
 
     if (key && key.trim().length > 0) {
@@ -106,6 +123,9 @@ export class GeminiProvider implements IAIProvider {
     // Secret scrub before sending to external API
     const sanitizedPrompt = PromptSanitizer.scrubSecrets(prompt);
     const sanitizedSystemInstruction = PromptSanitizer.scrubSecrets(systemInstruction);
+
+    // Structured requests always use the shared key. Never infer an actor from the prompt.
+    await reserveStarterSlot(options?.actorId);
 
     // Timeout protection via Promise.race
     const apiCallPromise = (async () => {

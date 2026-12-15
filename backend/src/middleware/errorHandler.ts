@@ -4,7 +4,7 @@ import { ZodError } from 'zod';
 import { AppError } from '../utils/errors';
 import logger from '../utils/logger';
 
-const DB_UNAVAILABLE_CODES = new Set(['P1000', 'P1001', 'P1002', 'P1008', 'P1017']);
+const DB_UNAVAILABLE_CODES = new Set(['P1000', 'P1001', 'P1002', 'P1008', 'P1017', 'P2021', 'P2022']);
 
 export const errorHandler = (
   err: Error,

@@ -14,6 +14,7 @@ import { decryptSecret } from '../../utils/crypto';
 import { hasGitHubRepoScope } from '../auth/auth.service';
 import { aiChatService } from '../ai/aiChat.service';
 import { AI_SESSION_KEY_COOKIE } from '../ai/sessionKey.store';
+import { paypalService } from '../../services/paypal.service';
 import { computeFinancialSummary, parseTelemetryRange } from '../payments/financialSummary.service';
 
 export const telemetryRouter = Router();
@@ -516,10 +517,10 @@ telemetryRouter.get('/connections', authenticate, requireNonGuest, async (req, r
       (!active || (active.accountType === 'User' && String(active.accountId) === env.GITHUB_APP_ALLOWED_ACCOUNT_ID));
     const appConfigured = Boolean(allowed && env.GITHUB_APP_ID && env.GITHUB_APP_SLUG && env.GITHUB_APP_ALLOWED_ACCOUNT_ID &&
       (env.GITHUB_APP_PRIVATE_KEY || env.GITHUB_APP_PRIVATE_KEY_BASE64));
-    const paypalConfigured = Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET);
-    const sandbox = ['https://api-m.sandbox.paypal.com', 'https://api.sandbox.paypal.com']
-      .includes(new URL(env.PAYPAL_BASE_URL).origin);
-    const gemini = aiChatService.getStatus(userId, req.cookies?.[AI_SESSION_KEY_COOKIE]);
+    const paypalSetup = paypalService.getSetupState();
+    const paypalConfigured = paypalSetup.status !== 'not_configured';
+    const sandbox = paypalSetup.sandboxEndpoint;
+    const gemini = await aiChatService.getStatus(userId, req.cookies?.[AI_SESSION_KEY_COOKIE]);
     res.set('Cache-Control', 'private, no-store').json({
       github: {
         app,
@@ -549,16 +550,28 @@ telemetryRouter.get('/connections', authenticate, requireNonGuest, async (req, r
         })),
       },
       paypal: paypalConfigured ? (sandbox ? 'sandbox' : 'configured') : 'not-configured',
-      ai: env.AI_PROVIDER === 'gemini' && env.GEMINI_API_KEY ? 'configured'
-        : env.AI_PROVIDER === 'mock' ? 'simulation' : 'disabled',
-      gemini: {
-        serverConfigured: gemini.serverConfigured,
-        model: gemini.model,
-        byokAllowed: gemini.byokAllowed,
-        sessionKeyActive: gemini.sessionKeyActive,
-        sessionKeyExpiresAt: gemini.sessionKeyExpiresAt,
-        activeKeySource: gemini.activeKeySource,
+      paypalSetup: {
+        ...paypalSetup,
+        canTestSandbox: role === Role.ADMIN,
+        adminChecklist:
+          role === Role.ADMIN
+            ? {
+                envFiles: ['backend/.env', '.env'],
+                variables: [
+                  'PAYPAL_CLIENT_ID',
+                  'PAYPAL_CLIENT_SECRET',
+                  'PAYPAL_BASE_URL',
+                  'PAYPAL_WEBHOOK_ID',
+                ],
+                sandboxBaseUrl: 'https://api-m.sandbox.paypal.com',
+                portalUrl: 'https://developer.paypal.com/dashboard/applications/sandbox',
+                restartCommand: 'npm run dev',
+              }
+            : null,
       },
+      ai: gemini.serverConfigured ? 'configured'
+        : env.AI_PROVIDER === 'mock' ? 'simulation' : 'disabled',
+      gemini,
     });
   } catch (error) {
     next(error);

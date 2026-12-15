@@ -188,9 +188,10 @@ async function verify(browser, client, dev, atlas) {
   assert.equal(await button(c,'Link a repository').count(), 0);
   await button(c, 'PayPal').press('Enter');
   assert(await button(c,'PayPal').evaluate(el => el.matches(':focus-visible')));
-  await includes(c,configured ? 'Sandbox configured' : 'Sandbox not configured');
-  await includes(c,'Unverified');
-  assert.equal(await c.locator('.connection-paypal').getByRole('button',{name:/connect|enable|send/i}).count(),0);
+  await includes(c, configured ? 'Configured but unverified' : 'Not configured');
+  await includes(c, 'PayPal Sandbox setup');
+  await includes(c, 'Invoice sending disabled');
+  assert.equal(await c.locator('.connection-paypal').getByRole('button',{name:/connect|enable|send|test sandbox/i}).count(),0);
 
   // Availability is the only browser model method exposed in these fixtures.
   const check = button(c,'Check this device');

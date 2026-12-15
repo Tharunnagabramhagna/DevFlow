@@ -13,7 +13,7 @@ const AppLayoutInner: React.FC = () => {
   const { isGuest, isClient, effectiveRole, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const delivery = !isGuest && /^\/(dashboard|delivery|projects|invitations|milestones|evidence|agents|verification|milestone-verification|invoices|payments)(\/|$)/.test(location.pathname);
+  const delivery = !isGuest && /^\/(dashboard|delivery|projects|invitations|evidence|agents|verification|milestone-verification|invoices|payments)(\/|$)/.test(location.pathname);
 
   // Keep the command palette on the tools that already used it.
   useEffect(() => {

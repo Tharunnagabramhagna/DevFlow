@@ -1,11 +1,14 @@
-import React, { useEffect, useState, useMemo } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import React, { useCallback, useEffect, useState, useMemo } from 'react';
+import { Link, useNavigate, useLocation } from 'react-router-dom';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { devFlowApi } from '@/services/api';
 import { Milestone, Project } from '@/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { GuestGuardModal } from '@/components/common';
+import { ReadState, ReportFrame } from './workspace/ReportFrame';
+import './workspace/milestones.css';
 import {
+  ArrowRight,
   CheckCircle2,
   Sparkles,
   Bell,
@@ -20,6 +23,7 @@ import {
   X,
   Check,
   AlertTriangle,
+  FolderKanban,
   Menu,
   Flag,
   Clock,
@@ -51,7 +55,513 @@ interface DisplayMilestone extends Milestone {
   evidenceTotalCount?: number;
 }
 
+const SIGNED_IN_STATUS_META: Record<string, { label: string; tone: 'neutral' | 'attention' | 'success' | 'error' }> = {
+  draft: { label: 'Draft', tone: 'neutral' },
+  in_progress: { label: 'In Progress', tone: 'neutral' },
+  evidence_submitted: { label: 'Evidence Submitted', tone: 'attention' },
+  ai_analyzing: { label: 'Analyzing Evidence', tone: 'attention' },
+  ai_verified: { label: 'AI Verified', tone: 'attention' },
+  client_review: { label: 'Awaiting Review', tone: 'attention' },
+  client_approved: { label: 'Approved', tone: 'success' },
+  invoiced: { label: 'Invoiced', tone: 'success' },
+  paid: { label: 'Paid', tone: 'success' },
+  rejected: { label: 'Changes Requested', tone: 'error' },
+};
+
+function SignedInMilestonesWorkspace() {
+  const location = useLocation();
+  const { isClient } = useAuth();
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  const queryParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
+  const [projectFilter, setProjectFilter] = useState<string>(() => queryParams.get('project') || 'all');
+  const [statusFilter, setStatusFilter] = useState<string>(() => queryParams.get('status') || 'all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedId, setSelectedId] = useState('');
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createProjectId, setCreateProjectId] = useState('');
+  const [createTitle, setCreateTitle] = useState('');
+  const [createAmount, setCreateAmount] = useState('');
+  const [createDueDate, setCreateDueDate] = useState('');
+  const [createDesc, setCreateDesc] = useState('');
+  const [createCriteria, setCreateCriteria] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [createError, setCreateError] = useState('');
+
+  useEffect(() => {
+    setProjectFilter(queryParams.get('project') || 'all');
+    setStatusFilter(queryParams.get('status') || 'all');
+  }, [queryParams]);
+
+  const loadWorkspace = useCallback(async () => {
+    setLoading(true);
+    setLoadFailed(false);
+    try {
+      const [mRes, pRes] = await Promise.all([
+        devFlowApi.getMilestones(),
+        devFlowApi.getProjects(),
+      ]);
+      if (mRes.error || pRes.error || mRes.isMock || pRes.isMock) {
+        setLoadFailed(true);
+        return;
+      }
+      const nextProjects = Array.isArray(pRes.data) ? pRes.data : [];
+      const nextMilestones = Array.isArray(mRes.data) ? mRes.data : [];
+      setProjects(nextProjects);
+      setMilestones(nextMilestones);
+      setCreateProjectId(current => current || nextProjects[0]?.id || '');
+      setSelectedId((prev) =>
+        prev && nextMilestones.some((m) => m.id === prev)
+          ? prev
+          : nextMilestones[0]?.id || ''
+      );
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadWorkspace();
+  }, [loadWorkspace]);
+
+  const projectMap = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects]
+  );
+
+  const filteredMilestones = useMemo(() => {
+    const term = searchQuery.trim().toLowerCase();
+    return milestones.filter((m) => {
+      const parentTitle = projectMap.get(m.projectId)?.name?.toLowerCase() || '';
+      const matchesSearch =
+        !term ||
+        m.title.toLowerCase().includes(term) ||
+        (m.description || '').toLowerCase().includes(term) ||
+        parentTitle.includes(term);
+
+      const matchesProject = projectFilter === 'all' || m.projectId === projectFilter;
+
+      let matchesStatus = true;
+      if (statusFilter === 'active') {
+        matchesStatus = ['draft', 'in_progress', 'rejected'].includes(m.status);
+      } else if (statusFilter === 'review') {
+        matchesStatus = ['evidence_submitted', 'ai_analyzing', 'ai_verified', 'client_review'].includes(m.status);
+      } else if (statusFilter === 'approved') {
+        matchesStatus = ['client_approved', 'invoiced', 'paid'].includes(m.status);
+      }
+      return matchesSearch && matchesProject && matchesStatus;
+    });
+  }, [milestones, projectMap, searchQuery, projectFilter, statusFilter]);
+
+  const selectedMilestone = useMemo(() => {
+    return (
+      filteredMilestones.find((m) => m.id === selectedId) ||
+      filteredMilestones[0] ||
+      null
+    );
+  }, [filteredMilestones, selectedId]);
+
+  async function handleCreateMilestone(e: React.FormEvent) {
+    e.preventDefault();
+    if (!isClient || !createProjectId || !createTitle.trim() || !createAmount) return;
+    setSubmitting(true);
+    setCreateError('');
+    try {
+      const criteria = createCriteria
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean);
+      if (criteria.length === 0) {
+        setCreateError('Add at least one acceptance criterion.');
+        setSubmitting(false);
+        return;
+      }
+      const res = await devFlowApi.createMilestone({
+        projectId: createProjectId,
+        title: createTitle.trim(),
+        description: createDesc.trim(),
+        orderIndex: milestones.filter((m) => m.projectId === createProjectId).length,
+        paymentAmount: Number(createAmount),
+        currency: projectMap.get(createProjectId)?.currency || 'USD',
+        dueDate: createDueDate || undefined,
+        requirements: criteria,
+      });
+      setMilestones((prev) => [res.data, ...prev]);
+      setSelectedId(res.data.id);
+      setProjectFilter('all');
+      setStatusFilter('all');
+      setCreateOpen(false);
+      setCreateTitle('');
+      setCreateAmount('');
+      setCreateDueDate('');
+      setCreateDesc('');
+      setCreateCriteria('');
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Could not create milestone.');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  if (loading || loadFailed) {
+    return <ReadState name="milestones" failed={loadFailed} retry={() => void loadWorkspace()} />;
+  }
+
+  if (projects.length === 0) {
+    return (
+      <div className="ms-empty">
+        <FolderKanban size={28} aria-hidden="true" />
+        <h2>No milestones yet</h2>
+        <p className="ms-muted">
+          {isClient
+            ? 'Create a workspace project first to define milestones, set payouts, and review submitted evidence.'
+            : 'You are not assigned to any DevFlow projects yet. Ask a project client to invite you by email, accept a pending project invitation in Projects, or browse open opportunities.'}
+        </p>
+        <div className="report-tools">
+          <Link className="report-btn primary" to="/projects">
+            Open Projects <ArrowRight size={15} />
+          </Link>
+          {!isClient && (
+            <Link className="report-btn" to="/opportunities">
+              Find Opportunities <ArrowRight size={15} />
+            </Link>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const selectedProject = selectedMilestone ? projectMap.get(selectedMilestone.projectId) : undefined;
+  const selectedStatus = selectedMilestone
+    ? SIGNED_IN_STATUS_META[selectedMilestone.status] || { label: selectedMilestone.status, tone: 'neutral' as const }
+    : null;
+  const deliveryPath = selectedMilestone
+    ? `/delivery/${selectedMilestone.projectId}/${selectedMilestone.id}`
+    : '/projects';
+
+  return (
+    <>
+      <div className="ms-toolbar">
+        <p className="ms-muted">
+          {isClient
+            ? 'Review submitted evidence on authorized projects and manage exact-revision approvals.'
+            : 'Track milestones on your assigned projects and open a milestone to submit commit or pull request evidence.'}
+        </p>
+        {isClient && (
+          <button
+            type="button"
+            className="report-btn primary"
+            onClick={() => {
+              setCreateError('');
+              setCreateOpen(true);
+            }}
+          >
+            <Plus size={15} />New milestone
+          </button>
+        )}
+      </div>
+
+      <div className="ms-filters">
+        <label>
+          <span className="sr-only">Filter by project</span>
+          <select
+            aria-label="Filter by project"
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+          >
+            <option value="all">All projects ({projects.length})</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label>
+          <span className="sr-only">Search milestones</span>
+          <input
+            type="search"
+            aria-label="Search milestones"
+            placeholder="Search milestones or projects..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </label>
+
+        <label>
+          <span className="sr-only">Filter by status</span>
+          <select
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="all">Status: All</option>
+            <option value="active">Needs submission / in progress</option>
+            <option value="review">Awaiting client review</option>
+            <option value="approved">Approved / paid</option>
+          </select>
+        </label>
+      </div>
+
+      {filteredMilestones.length === 0 ? (
+        <div className="ms-empty">
+          <h2>No matching milestones</h2>
+          <p className="ms-muted">
+            {milestones.length === 0
+              ? isClient
+                ? 'None of your projects have milestones defined yet.'
+                : 'Your assigned projects do not have milestones defined yet. Check back after the client adds milestones.'
+              : 'Adjust your project, search, or status filters to see milestones.'}
+          </p>
+          <div className="report-tools">
+            {(projectFilter !== 'all' || statusFilter !== 'all' || searchQuery) && (
+              <button
+                type="button"
+                className="report-btn"
+                onClick={() => {
+                  setProjectFilter('all');
+                  setStatusFilter('all');
+                  setSearchQuery('');
+                }}
+              >
+                Reset filters
+              </button>
+            )}
+            <Link className="report-btn" to="/projects">
+              View projects <ArrowRight size={15} />
+            </Link>
+          </div>
+        </div>
+      ) : (
+        <div className="ms-layout">
+          <section className="ms-list" aria-label="Authorized milestones">
+            <div className="ms-list-head">
+              <h2>Milestones</h2>
+              <span className="ms-muted">{filteredMilestones.length}</span>
+            </div>
+            {filteredMilestones.map((m) => {
+              const meta = SIGNED_IN_STATUS_META[m.status] || { label: m.status, tone: 'neutral' as const };
+              const parentName = projectMap.get(m.projectId)?.name || 'Project';
+              const active = selectedMilestone?.id === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  className="ms-item"
+                  aria-pressed={active}
+                  onClick={() => setSelectedId(m.id)}
+                >
+                  <div className="ms-item-top">
+                    <span className="ms-item-title">{m.title}</span>
+                    <span className="ms-badge" data-tone={meta.tone}>
+                      {meta.label}
+                    </span>
+                  </div>
+                  <span className="ms-muted">
+                    {parentName} · ${Number(m.amount || 0).toLocaleString()} {m.currency || 'USD'}
+                  </span>
+                </button>
+              );
+            })}
+          </section>
+
+          {selectedMilestone && (
+            <section className="ms-detail" aria-label="Selected milestone details">
+              <div className="ms-detail-head">
+                <div>
+                  <h2>{selectedMilestone.title}</h2>
+                  <p className="ms-muted">Project: {selectedProject?.name || 'Authorized Project'}</p>
+                </div>
+                {selectedStatus && (
+                  <span className="ms-badge" data-tone={selectedStatus.tone}>
+                    {selectedStatus.label}
+                  </span>
+                )}
+              </div>
+
+              {selectedMilestone.description && <p>{selectedMilestone.description}</p>}
+
+              <dl className="ms-meta-grid">
+                <div>
+                  <dt>Milestone amount</dt>
+                  <dd>
+                    ${Number(selectedMilestone.amount || 0).toLocaleString()} {selectedMilestone.currency || 'USD'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Target due date</dt>
+                  <dd>
+                    {selectedMilestone.dueDate
+                      ? new Date(selectedMilestone.dueDate).toLocaleDateString()
+                      : 'Not specified'}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Submitted evidence</dt>
+                  <dd>{selectedMilestone.commitsCount ?? 0} item(s)</dd>
+                </div>
+              </dl>
+
+              <div>
+                <h3>Acceptance criteria</h3>
+                {selectedMilestone.requirements && selectedMilestone.requirements.length > 0 ? (
+                  <ul className="ms-criteria">
+                    {selectedMilestone.requirements.map((req) => (
+                      <li key={req.id}>
+                        {req.satisfied ? <Check size={16} aria-hidden="true" /> : <Clock size={16} aria-hidden="true" />}
+                        <span>{req.title}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="ms-muted">No separate acceptance criteria checklist listed.</p>
+                )}
+              </div>
+
+              <div className="ms-actions">
+                {!isClient ? (
+                  <Link className="report-btn primary" to={deliveryPath}>
+                    <FileCode size={15} />
+                    {['draft', 'in_progress', 'rejected'].includes(selectedMilestone.status)
+                      ? 'Submit evidence'
+                      : 'Open milestone delivery'}
+                  </Link>
+                ) : (
+                  <Link className="report-btn primary" to={deliveryPath}>
+                    <CheckCircle2 size={15} />
+                    {['evidence_submitted', 'ai_analyzing', 'ai_verified', 'client_review'].includes(
+                      selectedMilestone.status
+                    )
+                      ? 'Review delivery'
+                      : 'Open milestone'}
+                  </Link>
+                )}
+
+                {selectedMilestone.status === 'client_approved' && (
+                  <Link className="report-btn" to={`${deliveryPath}/preview`}>
+                    Preview invoice <ArrowRight size={15} />
+                  </Link>
+                )}
+
+                <Link className="report-btn" to={`/delivery/${selectedMilestone.projectId}`}>
+                  Open project <ArrowRight size={15} />
+                </Link>
+              </div>
+            </section>
+          )}
+        </div>
+      )}
+
+      {createOpen && isClient && (
+        <div className="ms-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="new-ms-heading">
+          <div className="ms-modal">
+            <div className="ms-modal-head">
+              <h2 id="new-ms-heading">New milestone</h2>
+              <button type="button" aria-label="Close" onClick={() => setCreateOpen(false)}>
+                <X size={18} />
+              </button>
+            </div>
+            <form onSubmit={(e) => void handleCreateMilestone(e)}>
+              <label>
+                Project
+                <select
+                  value={createProjectId}
+                  onChange={(e) => setCreateProjectId(e.target.value)}
+                  required
+                >
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Milestone title
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={150}
+                  value={createTitle}
+                  onChange={(e) => setCreateTitle(e.target.value)}
+                  placeholder="e.g. API Contract & Auth Tests"
+                />
+              </label>
+              <label>
+                Amount ({projectMap.get(createProjectId)?.currency || 'USD'})
+                <input
+                  type="number"
+                  required
+                  min="0.01"
+                  step="0.01"
+                  value={createAmount}
+                  onChange={(e) => setCreateAmount(e.target.value)}
+                />
+              </label>
+              <label>
+                Due date (optional)
+                <input
+                  type="date"
+                  value={createDueDate}
+                  onChange={(e) => setCreateDueDate(e.target.value)}
+                />
+              </label>
+              <label>
+                Description (optional)
+                <textarea
+                  rows={2}
+                  value={createDesc}
+                  onChange={(e) => setCreateDesc(e.target.value)}
+                />
+              </label>
+              <label>
+                Acceptance criteria (required, one per line)
+                <textarea
+                  rows={3}
+                  required
+                  value={createCriteria}
+                  onChange={(e) => setCreateCriteria(e.target.value)}
+                  placeholder="Unit tests passing&#10;Updated API docs"
+                />
+              </label>
+              {createError && <p className="ms-muted" role="alert">{createError}</p>}
+              <div className="ms-actions">
+                <button type="submit" className="report-btn primary" disabled={submitting}>
+                  {submitting ? 'Creating…' : 'Create milestone'}
+                </button>
+                <button type="button" className="report-btn" onClick={() => setCreateOpen(false)}>
+                  Cancel
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 export const MilestonesPage: React.FC = () => {
+  const { isGuest } = useAuth();
+  if (!isGuest) {
+    return (
+      <ReportFrame title="Milestones">
+        <SignedInMilestonesWorkspace />
+      </ReportFrame>
+    );
+  }
+  return <GuestMilestonesPage />;
+};
+
+const GuestMilestonesPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { user, isGuest, isClient } = useAuth();

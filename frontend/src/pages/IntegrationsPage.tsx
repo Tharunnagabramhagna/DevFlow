@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, Brain, CheckCircle2, ChevronRight, KeyRound, LockKeyhole, MonitorCheck, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
-import { aiChatApi } from '@/services/api';
+import { aiChatApi, paypalSandboxApi, type AiStarterAllowanceStatus, type PayPalSetupState } from '@/services/api';
 import { ConnectGitHub, githubAccess, GitHubControls, type GitHubState } from './workspace/GitHubControls';
 import { GitHubLogo, PayPalLogo } from './workspace/ProviderIcons';
 import { ReadState, ReportFrame, useWorkspaceRead } from './workspace/ReportFrame';
@@ -12,6 +12,9 @@ import './workspace/connections.css';
 type GeminiSummary = {
   serverConfigured: boolean;
   model: string;
+  providerHealthVerified?: boolean;
+  sharedQuotaUnavailable?: boolean;
+  starterAllowance?: AiStarterAllowanceStatus;
   byokAllowed: boolean;
   sessionKeyActive: boolean;
   sessionKeyExpiresAt: string | null;
@@ -21,6 +24,7 @@ type GeminiSummary = {
 type Connections = {
   github: GitHubState;
   paypal: 'sandbox' | 'configured' | 'not-configured';
+  paypalSetup?: PayPalSetupState;
   ai: 'configured' | 'simulation' | 'disabled';
   gemini?: GeminiSummary;
 };
@@ -89,6 +93,10 @@ function GeminiCloudSection({
   const serverConfigured = gemini ? gemini.serverConfigured : ai === 'configured';
   const sessionKeyActive = Boolean(gemini?.sessionKeyActive);
   const byokAllowed = Boolean(gemini?.byokAllowed);
+  const starter = gemini?.starterAllowance;
+  const sharedQuotaUnavailable = Boolean(gemini?.sharedQuotaUnavailable || starter?.globalExhausted);
+  const starterExhausted = Boolean(starter?.userExhausted);
+  const providerVerified = Boolean(gemini?.providerHealthVerified);
 
   const setupLabel = serverConfigured
     ? `App-managed key configured (${modelName})`
@@ -99,6 +107,23 @@ function GeminiCloudSection({
         : ai === 'simulation'
           ? 'Cloud chat unavailable in mock mode'
           : 'Cloud chat not configured';
+
+  const verificationLabel = serverConfigured
+    ? sharedQuotaUnavailable
+      ? "DevFlow's shared Gemini quota is unavailable"
+      : providerVerified
+        ? 'Verified by live Gemini request'
+        : 'Configured but unverified'
+    : sessionKeyActive
+      ? 'Personal key active (verifies on send)'
+      : 'Not verified';
+
+  const activeSourceLabel =
+    gemini?.activeKeySource === 'session' || sessionKeyActive
+      ? 'Your session key'
+      : gemini?.activeKeySource === 'server'
+        ? 'App-managed server key'
+        : 'None';
 
   async function handleSaveSessionKey(event: FormEvent) {
     event.preventDefault();
@@ -146,18 +171,39 @@ function GeminiCloudSection({
       </p>
       <dl>
         <div><dt>Gemini setup</dt><dd>{setupLabel}</dd></div>
+        <div><dt>Provider check</dt><dd>{verificationLabel}</dd></div>
         <div>
           <dt>Active key source</dt>
-          <dd>
-            {serverConfigured ? 'App-managed server key' : sessionKeyActive ? 'Your session key' : 'None'}
-          </dd>
+          <dd>{activeSourceLabel}</dd>
         </div>
+        {starter?.enabled && starter.perUserLimit > 0 && (
+          <div>
+            <dt>One-time starter allowance</dt>
+            <dd>
+              {starter.userExhausted
+                ? `Your starter allowance is used up (0 of ${starter.perUserLimit} remaining)`
+                : `${starter.remaining ?? 0} of ${starter.perUserLimit} remaining`}
+            </dd>
+          </div>
+        )}
       </dl>
+
+      {starter?.blockedReason && <p className="connection-note">{starter.blockedReason}</p>}
+      {serverConfigured && starterExhausted && !sessionKeyActive && (
+        <p className="connection-inline-warn" role="status">
+          Your starter allowance is used up. Supply a personal Gemini key below to continue for this session.
+        </p>
+      )}
+      {serverConfigured && sharedQuotaUnavailable && !starterExhausted && !sessionKeyActive && (
+        <p className="connection-inline-warn" role="status">
+          DevFlow&apos;s shared Gemini quota is unavailable. Supply a personal Gemini key below to continue for this session.
+        </p>
+      )}
 
       {statusMessage && <p className="connection-inline-status" role="status"><CheckCircle2 size={15} aria-hidden="true" />{statusMessage}</p>}
       {errorMessage && <p role="alert">{errorMessage}</p>}
 
-      {!serverConfigured && byokAllowed && (
+      {byokAllowed && (
         <div className="connection-byok-box">
           {sessionKeyActive ? (
             <>
@@ -169,7 +215,7 @@ function GeminiCloudSection({
                   : ''}
               </p>
               <p className="connection-note">
-                Stored only in single-instance server memory for your current browser session (cleared on logout, removal, restart, or routing to another server instance).
+                Stored only in single-instance server memory for your current browser session (cleared on logout, removal, restart, or routing to another server instance). Google may apply usage charges to your personal key.
               </p>
               <div className="report-tools">
                 <button type="button" className="connection-action" disabled={busy} onClick={handleClearSessionKey}>
@@ -180,8 +226,8 @@ function GeminiCloudSection({
           ) : showKeyForm ? (
             <form className="connection-form" onSubmit={handleSaveSessionKey}>
               <p className="connection-note">
-                <strong>Provider disclosure:</strong> Your key and AI chat messages are sent only from DevFlow&apos;s backend to the Google Gemini API.
-                DevFlow keeps this key in single-instance server memory only (never in the database, browser storage, or logs) and clears it on logout, expiry, restart, or instance change. Live Gemini reachability is verified when you send a message.
+                <strong>Provider &amp; billing notice:</strong> Your key and AI chat messages are sent only from DevFlow&apos;s backend to the Google Gemini API.
+                Google may apply usage charges directly to your personal API key. DevFlow never switches to your key silently, keeps it in single-instance server memory only, and clears it on logout, expiry, removal, or restart.
               </p>
               <label htmlFor="gemini-session-key-input">
                 Personal Gemini API key (session only)
@@ -209,7 +255,11 @@ function GeminiCloudSection({
           ) : (
             <>
               <p className="connection-note">
-                No app-managed Gemini key is configured on the server. Optionally supply your own Google Gemini key for this session only.
+                {starterExhausted
+                  ? 'Your DevFlow starter allowance is used up. You can optionally use your own Google Gemini key for this session (Google may apply usage charges).'
+                  : sharedQuotaUnavailable
+                    ? "DevFlow's shared Gemini quota is currently unavailable. You can optionally use your own Google Gemini key for this session (Google may apply usage charges)."
+                    : 'You can supply your own Google Gemini key for this session (Google may apply usage charges).'}
               </p>
               <button type="button" className="connection-action" onClick={() => { setShowKeyForm(true); setErrorMessage(''); }}>
                 <KeyRound size={15} />Use my Gemini key for this session
@@ -228,9 +278,141 @@ function GeminiCloudSection({
   );
 }
 
+function PayPalPanel({
+  paypal,
+  paypalSetup,
+  preview,
+  isAdmin,
+  refresh,
+}: {
+  paypal: Connections['paypal'];
+  paypalSetup?: PayPalSetupState;
+  preview: ReturnType<typeof useInvoicePreview>['preview'];
+  isAdmin: boolean;
+  refresh: () => void;
+}) {
+  const [testing, setTesting] = useState(false);
+  const [testNotice, setTestNotice] = useState('');
+  const [testError, setTestError] = useState('');
+
+  const fallbackLabel =
+    paypal === 'sandbox' || paypal === 'configured'
+      ? 'Configured but unverified'
+      : 'Not configured';
+  const statusLabel = paypalSetup?.label || fallbackLabel;
+  const diagnostic = testError || paypalSetup?.diagnostic;
+  const checklist = isAdmin ? paypalSetup?.adminChecklist : null;
+
+  async function handleTestSandbox() {
+    if (testing) return;
+    setTesting(true);
+    setTestNotice('');
+    setTestError('');
+    try {
+      const result = await paypalSandboxApi.testConnection();
+      setTestNotice(`Sandbox check passed: ${result.label}. Invoice sending stays disabled.`);
+      refresh();
+    } catch (err) {
+      setTestError(err instanceof Error ? err.message : 'PayPal Sandbox verification failed.');
+      refresh();
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  return (
+    <>
+      <div className="connection-stack">
+        <h3>PayPal Sandbox setup</h3>
+        <p className="connection-lock">
+          <LockKeyhole size={15} aria-hidden="true" /> Invoice sending disabled across every workspace state
+        </p>
+        <dl>
+          <div><dt>Setup status</dt><dd>{statusLabel}</dd></div>
+          {paypalSetup?.verifiedAt && (
+            <div><dt>Last verified</dt><dd>{new Date(paypalSetup.verifiedAt).toLocaleString()}</dd></div>
+          )}
+          <div><dt>Mode restriction</dt><dd>Sandbox preview &amp; verification only</dd></div>
+        </dl>
+
+        {testNotice && (
+          <p className="connection-inline-status" role="status">
+            <CheckCircle2 size={15} aria-hidden="true" />{testNotice}
+          </p>
+        )}
+        {diagnostic && (
+          <p role="alert">{diagnostic}</p>
+        )}
+
+        {isAdmin ? (
+          <div className="connection-byok-box">
+            <div className="report-tools">
+              <button
+                type="button"
+                className="report-btn primary"
+                disabled={testing}
+                onClick={handleTestSandbox}
+              >
+                <RefreshCw size={15} />
+                {testing ? 'Testing Sandbox…' : 'Test Sandbox connection'}
+              </button>
+            </div>
+            <p className="connection-note">
+              Verifies Sandbox OAuth credentials only against <code>api-m.sandbox.paypal.com</code>. Live endpoints are refused, and no invoices or payouts are created.
+            </p>
+            {checklist && (
+              <details className="connection-access" open={paypalSetup?.status !== 'verified'}>
+                <summary>Admin Sandbox setup checklist</summary>
+                <ol className="connection-note" style={{ margin: '8px 0 0', paddingLeft: '18px', display: 'grid', gap: '4px' }}>
+                  <li>
+                    Open the{' '}
+                    <a href={checklist.portalUrl} target="_blank" rel="noreferrer">
+                      PayPal Developer Sandbox Dashboard
+                    </a>{' '}
+                    and create or open a Sandbox REST app.
+                  </li>
+                  <li>
+                    Add placeholders only on the server in <code>{checklist.envFiles[0]}</code> (checked first by the backend) or <code>{checklist.envFiles[1]}</code>:{' '}
+                    <code>{checklist.variables.join(', ')}</code>. Keep <code>PAYPAL_BASE_URL={checklist.sandboxBaseUrl}</code>.
+                  </li>
+                  <li>
+                    Restart DevFlow backend (<code>{checklist.restartCommand}</code>), then select <strong>Test Sandbox connection</strong> above.
+                  </li>
+                </ol>
+              </details>
+            )}
+          </div>
+        ) : (
+          <p className="connection-note">
+            Workspace admins configure server credentials in <code>backend/.env</code> and run Sandbox checks. Approved milestones still unlock read-only invoice previews below.
+          </p>
+        )}
+      </div>
+
+      <div className="connection-stack connection-divider">
+        <h3>Invoice preview</h3>
+        {preview ? (
+          <div className="connection-stack">
+            <p>Most recently updated eligible delivery</p>
+            <strong>{preview.milestone}</strong>
+            <p>{preview.project} · Revision {preview.revision}</p>
+            <Link className="connection-action" to={preview.path}>Open read-only preview <ArrowRight /></Link>
+          </div>
+        ) : (
+          <p>
+            Only a delivery approved by the current project client can be previewed. A new submission needs its own approval.
+          </p>
+        )}
+        <p>Opening a preview creates no payment and sends no invoice.</p>
+        <Link className="connection-action" to="/projects">View projects <ArrowRight /></Link>
+      </div>
+    </>
+  );
+}
+
 function Services({ data, refresh }: { data: Connections; refresh: () => void }) {
-  const { github, paypal, ai, gemini } = data;
-  const { isDeveloper } = useAuth();
+  const { github, paypal, paypalSetup, ai, gemini } = data;
+  const { isDeveloper, isAdmin } = useAuth();
   const access = githubAccess(github, isDeveloper);
   const { preview, failed, retry } = useInvoicePreview();
   const device = useDeviceStatus();
@@ -292,6 +474,10 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
     />
   ) : <p>{access.guidance}</p>;
 
+  const paypalStatusLabel =
+    paypalSetup?.label ||
+    (paypal === 'sandbox' || paypal === 'configured' ? 'Configured but unverified' : 'Not configured');
+
   const previewAction = failed ? (
     <div role="alert"><p>Couldn’t check invoice previews.</p>
       <button className="connection-action" onClick={retry}><RefreshCw />Retry</button></div>
@@ -301,6 +487,21 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
       <Link className="connection-action" to={preview.path}>Preview invoice <ArrowRight /></Link>
     </>
     : <p>Client approval of the latest revision unlocks a read-only preview.</p>;
+
+  const paypalCardInfo = (
+    <>
+      <p>{paypalStatusLabel}</p>
+      <strong className="connection-lock"><LockKeyhole size={15} /> Invoice sending disabled</strong>
+    </>
+  );
+
+  const paypalCardAction = preview ? (
+    previewAction
+  ) : isAdmin ? (
+    <button type="button" className="connection-action" onClick={() => setSelected('paypal')}>
+      PayPal Sandbox setup <ArrowRight />
+    </button>
+  ) : previewAction;
 
   return (
     <div className="connections">
@@ -313,30 +514,33 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
           <p>{access.summary}</p>, githubAction,
           <GitHubControls github={github} access={access} refresh={refresh} />)}
         {service('paypal', 'PayPal', <PayPalLogo />,
-          <strong className="connection-lock"><LockKeyhole size={15} /> Invoice sending disabled</strong>,
-          previewAction,
-          <>
-            <h3>Invoice preview</h3>
-            {preview ? <div className="connection-stack">
-              <p>Most recently updated eligible delivery</p>
-              <strong>{preview.milestone}</strong>
-              <p>{preview.project} · Revision {preview.revision}</p>
-              <Link className="connection-action" to={preview.path}>Open read-only preview <ArrowRight /></Link>
-            </div> : <p>Only a delivery approved by the current project client can be previewed.
-              A new submission needs its own approval.</p>}
-            <p>Opening a preview creates no payment and sends no invoice.</p>
-            <dl>
-              <div><dt>PayPal setup</dt><dd>{paypal === 'sandbox' ? 'Sandbox configured'
-                : paypal === 'configured' ? 'Credentials configured' : 'Sandbox not configured'}</dd></div>
-              <div><dt>Connectivity</dt><dd>Unverified</dd></div>
-            </dl>
-            <Link className="connection-action" to="/projects">View projects <ArrowRight /></Link>
-          </>)}
+          paypalCardInfo,
+          paypalCardAction,
+          <PayPalPanel
+            paypal={paypal}
+            paypalSetup={paypalSetup}
+            preview={preview}
+            isAdmin={isAdmin}
+            refresh={refresh}
+          />)}
         {service('ai', 'AI summaries', <Brain />,
-          <p role="status">{device.state}</p>,
-          <button className="connection-action" aria-disabled={device.busy} onClick={device.check}>
-            Check this device <MonitorCheck />
-          </button>,
+          <>
+            <p role="status">{device.state}</p>
+            {gemini?.starterAllowance?.blockedReason && <p className="connection-target">Shared Gemini unavailable</p>}
+            {gemini?.starterAllowance?.enabled && gemini.starterAllowance.perUserLimit > 0 && (
+              <p className="connection-target">
+                One-time allowance: {gemini.starterAllowance.remaining ?? 0}/{gemini.starterAllowance.perUserLimit}
+              </p>
+            )}
+          </>,
+          <div className="report-tools">
+            <button className="connection-action" aria-disabled={device.busy} onClick={device.check}>
+              Check this device <MonitorCheck />
+            </button>
+            <Link className="connection-action" to="/ai-chat">
+              Gemini chat <ArrowRight />
+            </Link>
+          </div>,
           <>
             <h3>On-device summaries</h3>
             <p>Delivery notes can be summarized locally when your browser has a compatible model.</p>
@@ -344,7 +548,7 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
             <dl>
               <div><dt>This browser</dt><dd>{device.state}</dd></div>
               <div><dt>Remote setup</dt><dd>{provider[ai]}</dd></div>
-              <div><dt>Remote availability</dt><dd>Unverified</dd></div>
+              <div><dt>Remote availability</dt><dd>{gemini?.providerHealthVerified ? 'Verified' : 'Unverified'}</dd></div>
             </dl>
             <GeminiCloudSection gemini={gemini} ai={ai} refresh={refresh} />
           </>)}

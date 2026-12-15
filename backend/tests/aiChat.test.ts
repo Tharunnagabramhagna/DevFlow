@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import jwt from 'jsonwebtoken';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,9 +7,11 @@ import { app } from '../src/app';
 import { prisma } from '../src/config/database';
 import { env } from '../src/config/env';
 import { GeminiProvider } from '../src/modules/ai/providers/gemini.provider';
+import { aiChatService } from '../src/modules/ai/aiChat.service';
 import { AI_SESSION_KEY_COOKIE, sessionGeminiKeyStore } from '../src/modules/ai/sessionKey.store';
 import { PromptSanitizer } from '../src/modules/ai/promptSanitizer';
 import { CombinedEnvSchema } from '../src/config/env';
+import { AppError } from '../src/utils/errors';
 
 vi.mock('../src/config/database', () => ({
   prisma: {
@@ -19,6 +22,10 @@ vi.mock('../src/config/database', () => ({
     refreshToken: {
       updateMany: vi.fn(),
     },
+    aiUsageCounter: {
+      findMany: vi.fn(),
+    },
+    $transaction: vi.fn(),
   },
 }));
 
@@ -36,24 +43,36 @@ describe('Gemini AI Chat & Session-Only BYOK Fallback', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     sessionGeminiKeyStore.clearAllForTests();
+    aiChatService.clearHealthStateForTests();
+    (prisma.aiUsageCounter.findMany as any).mockResolvedValue([]);
     envSnapshot = {
       AI_PROVIDER: env.AI_PROVIDER,
       GEMINI_API_KEY: env.GEMINI_API_KEY,
       AI_MODEL: env.AI_MODEL,
+      AI_STARTER_ALLOWANCE_PER_USER: String(env.AI_STARTER_ALLOWANCE_PER_USER),
+      AI_GLOBAL_STARTER_CAP: String(env.AI_GLOBAL_STARTER_CAP),
       CLIENT_URL: env.CLIENT_URL,
     };
     (env as any).AI_PROVIDER = 'disabled';
     (env as any).GEMINI_API_KEY = '';
     (env as any).AI_MODEL = 'gemini-3.5-flash';
+    // Tests exercising the shared provider must opt into both caps.
+    (env as any).AI_STARTER_ALLOWANCE_PER_USER = 20;
+    (env as any).AI_GLOBAL_STARTER_CAP = 100;
+    vi.mocked(prisma.$transaction).mockResolvedValue(undefined);
     (env as any).CLIENT_URL = 'http://localhost:3000';
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     sessionGeminiKeyStore.clearAllForTests();
-    Object.entries(envSnapshot).forEach(([key, value]) => {
-      (env as any)[key] = value;
-    });
+    aiChatService.clearHealthStateForTests();
+    (env as any).AI_PROVIDER = envSnapshot.AI_PROVIDER;
+    (env as any).GEMINI_API_KEY = envSnapshot.GEMINI_API_KEY;
+    (env as any).AI_MODEL = envSnapshot.AI_MODEL;
+    (env as any).AI_STARTER_ALLOWANCE_PER_USER = Number(envSnapshot.AI_STARTER_ALLOWANCE_PER_USER || 0);
+    (env as any).AI_GLOBAL_STARTER_CAP = Number(envSnapshot.AI_GLOBAL_STARTER_CAP || 0);
+    (env as any).CLIENT_URL = envSnapshot.CLIENT_URL;
   });
 
   it('requires authenticated non-guest users on all AI Chat endpoints', async () => {
@@ -176,7 +195,50 @@ describe('Gemini AI Chat & Session-Only BYOK Fallback', () => {
     expect(afterDelete.body.sessionKeyActive).toBe(false);
   });
 
-  it('disables BYOK when app-managed server key is configured', async () => {
+  it.each([[0, 0], [2, 0], [0, 5]])('blocks shared chat and agents with caps %i / %i without touching counters', async (perUser, global) => {
+    Object.assign(env, { AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'fixture-shared-key',
+      AI_STARTER_ALLOWANCE_PER_USER: perUser, AI_GLOBAL_STARTER_CAP: global });
+    const chat = vi.spyOn(GeminiProvider.prototype, 'generateChatReply').mockRejectedValue(Error('unexpected dispatch'));
+    const status = await aiChatService.getStatus('chat-user-1');
+    expect(status).toMatchObject({ serverConfigured: true, activeKeySource: 'none', byokAllowed: true,
+      starterAllowance: { enabled: false, blockedReason: expect.stringContaining('must be positive') } });
+    const res = await request(app).post('/api/ai/chat').set('Authorization', `Bearer ${dev1Token}`)
+      .send({ messages: [{role: 'user', content: 'Check'}] });
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('AI_STARTER_DISABLED');
+    const structured = new GeminiProvider('fixture-shared-key');
+    const generateContent = vi.fn();
+    (structured as any).client = { models: { generateContent } };
+    await expect(structured.generateStructured('test', 'test', z.object({}), { actorId: 'chat-user-1' }))
+      .rejects.toMatchObject({ code: 'AI_STARTER_DISABLED' });
+    expect(generateContent).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
+    expect(prisma.aiUsageCounter.findMany).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it.each(['read', 'reservation'])('blocks shared dispatch on %s failure and hides store details', async phase => {
+    Object.assign(env, { AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'fixture-shared-key' });
+    const chat = vi.spyOn(GeminiProvider.prototype, 'generateChatReply').mockRejectedValue(Error('unexpected dispatch'));
+    const failure = Error('fixture database detail');
+    if (phase === 'read') {
+      vi.mocked(prisma.aiUsageCounter.findMany).mockRejectedValue(failure);
+      expect(await aiChatService.getStatus('chat-user-1')).toMatchObject({
+        activeKeySource: 'none', byokAllowed: true,
+        starterAllowance: { enabled: false, blockedReason: expect.stringContaining('usage counters') },
+      });
+    } else {
+      vi.mocked(prisma.$transaction).mockRejectedValueOnce(failure);
+    }
+    const res = await request(app).post('/api/ai/chat').set('Authorization', `Bearer ${dev1Token}`)
+      .send({ keySource: 'server', messages: [{role: 'user', content: 'Check'}] });
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe('AI_COUNTER_UNAVAILABLE');
+    expect(res.text).not.toContain(failure.message);
+    expect(chat).not.toHaveBeenCalled();
+  });
+
+  it('disables BYOK while shared capacity is available', async () => {
     (env as any).AI_PROVIDER = 'gemini';
     (env as any).GEMINI_API_KEY = 'AIzaSyServerManagedKey123456789012345';
 
@@ -392,5 +454,204 @@ describe('Gemini AI Chat & Session-Only BYOK Fallback', () => {
     const redacted = PromptSanitizer.scrubSecrets('My leaked test key is AIzaShortOrLongKeyExample12345');
     expect(redacted).not.toContain('AIzaShortOrLongKeyExample12345');
     expect(redacted).toContain('[REDACTED_GEMINI_KEY]');
+  });
+
+  it('distinguishes temporary 429 rate limits from shared quota exhaustion and unlocks session BYOK explicitly on quota exhaustion', async () => {
+    const rateOnlyToken = signTestJwt('quota-rate-user', 'qr@devflow.test', Role.FREELANCER);
+    (env as any).AI_PROVIDER = 'gemini';
+    (env as any).GEMINI_API_KEY = 'AIzaSyQuotaRateDistinctionKey1234567890';
+
+    // Temporary 429 rate limit -> returns AI_RATE_LIMITED, does NOT mark shared quota unavailable
+    const rateSpy = vi
+      .spyOn(GeminiProvider.prototype, 'generateChatReply')
+      .mockRejectedValueOnce(new AppError(429, 'AI_RATE_LIMITED', 'Gemini temporary rate limit reached. Wait a moment and retry.'));
+
+    const rateRes = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', `Bearer ${rateOnlyToken}`)
+      .send({ messages: [{ role: 'user', content: 'Hello rate limit' }] });
+
+    expect(rateRes.status).toBe(429);
+    expect(rateRes.body.error.code).toBe('AI_RATE_LIMITED');
+    expect(rateSpy).toHaveBeenCalledTimes(1);
+
+    const statusAfterRate = await request(app)
+      .get('/api/ai/chat/status')
+      .set('Authorization', `Bearer ${rateOnlyToken}`);
+    expect(statusAfterRate.body.sharedQuotaUnavailable).toBe(false);
+    expect(statusAfterRate.body.byokAllowed).toBe(false);
+
+    // Permanent quota error -> marks sharedQuotaUnavailable=true and enables session key fallback even with server key set
+    vi.spyOn(GeminiProvider.prototype, 'generateChatReply').mockRejectedValueOnce(
+      new AppError(429, 'AI_QUOTA_EXCEEDED', 'You exceeded your current quota, please check billing.')
+    );
+
+    const quotaRes = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', `Bearer ${rateOnlyToken}`)
+      .send({ messages: [{ role: 'user', content: 'Trigger quota exhaustion' }] });
+
+    expect(quotaRes.status).toBe(429);
+    expect(quotaRes.body.error.code).toBe('AI_QUOTA_EXCEEDED');
+    expect(quotaRes.body.error.message).toContain("DevFlow's shared Gemini quota is unavailable");
+
+    const statusAfterQuota = await request(app)
+      .get('/api/ai/chat/status')
+      .set('Authorization', `Bearer ${rateOnlyToken}`);
+    expect(statusAfterQuota.body.sharedQuotaUnavailable).toBe(true);
+    expect(statusAfterQuota.body.byokAllowed).toBe(true);
+    expect(statusAfterQuota.body.activeKeySource).toBe('none');
+
+    // User must explicitly supply their own session key (never silent fallback)
+    const blockedRetry = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', `Bearer ${rateOnlyToken}`)
+      .send({ messages: [{ role: 'user', content: 'Still blocked without session key' }] });
+    expect(blockedRetry.status).toBe(429);
+    expect(blockedRetry.body.error.code).toBe('AI_QUOTA_EXCEEDED');
+
+    const personalKey = 'AIzaSyExplicitQuotaFallbackKey1234567890';
+    const saveKeyRes = await request(app)
+      .post('/api/ai/chat/session-key')
+      .set('Authorization', `Bearer ${rateOnlyToken}`)
+      .set('Origin', 'http://localhost:3000')
+      .send({ apiKey: personalKey });
+    expect(saveKeyRes.status).toBe(200);
+    const cookie = (saveKeyRes.headers['set-cookie'] as string[])[0].split(';')[0];
+
+    vi.spyOn(GeminiProvider.prototype, 'generateChatReply').mockResolvedValueOnce({
+      reply: 'Answered via explicit session key',
+      modelName: 'gemini-3.5-flash',
+      latencyMs: 9,
+    });
+
+    const recoveredRes = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', `Bearer ${rateOnlyToken}`)
+      .set('Cookie', [cookie])
+      .send({ keySource: 'session', messages: [{ role: 'user', content: 'Works with my key' }] });
+    expect(recoveredRes.status).toBe(200);
+    expect(recoveredRes.body.keySource).toBe('session');
+    expect(JSON.stringify(recoveredRes.body)).not.toContain(personalKey);
+  });
+
+  it('enforces starter allowance and global cap atomically under parallel requests and refunds explicit provider rejections', async () => {
+    const budgetUserToken = signTestJwt('starter-user-1', 'starter1@devflow.test', Role.FREELANCER);
+    (env as any).AI_PROVIDER = 'gemini';
+    (env as any).GEMINI_API_KEY = 'AIzaSyServerStarterAllowanceKey12345678';
+    (env as any).AI_STARTER_ALLOWANCE_PER_USER = 2;
+    (env as any).AI_GLOBAL_STARTER_CAP = 5;
+
+    const counters = new Map<string, number>();
+
+    (prisma.aiUsageCounter.findMany as any).mockImplementation(async () => {
+      return Array.from(counters.entries()).map(([scope, usedCount]) => ({ scope, usedCount }));
+    });
+
+    (prisma.$transaction as any).mockImplementation(async (fn: any) => {
+      const tx = {
+        $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          const sql = strings.join(' ');
+          if (sql.includes('INSERT INTO "ai_usage_counters"')) {
+            const scope = String(values[0]);
+            if (!counters.has(scope)) counters.set(scope, 0);
+            return 1;
+          }
+          if (sql.includes('GREATEST(0, "usedCount" - 1)')) {
+            const scope = String(values[0]);
+            counters.set(scope, Math.max(0, (counters.get(scope) ?? 0) - 1));
+            return 1;
+          }
+          return 0;
+        }),
+        $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          const scope = String(values[0]);
+          const limit = Number(values[1]);
+          const cur = counters.get(scope) ?? 0;
+          if (cur >= limit) return [];
+          counters.set(scope, cur + 1);
+          return [{ usedCount: cur + 1 }];
+        }),
+      };
+      return fn(tx);
+    });
+
+    // Initial status shows 2 of 2 remaining and unverified health
+    const initialStatus = await request(app)
+      .get('/api/ai/chat/status')
+      .set('Authorization', `Bearer ${budgetUserToken}`);
+    expect(initialStatus.status).toBe(200);
+    expect(initialStatus.body.providerHealthVerified).toBe(false);
+    expect(initialStatus.body.starterAllowance).toMatchObject({
+      enabled: true,
+      perUserLimit: 2,
+      used: 0,
+      remaining: 2,
+      userExhausted: false,
+    });
+
+    // Send 5 parallel requests when per-user starter allowance is 2
+    const providerSpy = vi.spyOn(GeminiProvider.prototype, 'generateChatReply').mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      return {
+        reply: 'Starter response',
+        modelName: 'gemini-3.5-flash',
+        latencyMs: 15,
+      };
+    });
+
+    const parallelResults = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        request(app)
+          .post('/api/ai/chat')
+          .set('Authorization', `Bearer ${budgetUserToken}`)
+          .send({ messages: [{ role: 'user', content: `Parallel ping ${i}` }] })
+      )
+    );
+
+    const successes = parallelResults.filter((r) => r.status === 200);
+    const exhausted = parallelResults.filter((r) => r.status === 429 && r.body.error?.code === 'AI_STARTER_EXHAUSTED');
+    expect(successes).toHaveLength(2);
+    expect(exhausted).toHaveLength(3);
+    expect(providerSpy).toHaveBeenCalledTimes(2);
+    expect(counters.get('user:starter-user-1')).toBe(2);
+
+    // After exhaustion, status reflects 0 remaining, byokAllowed=true, activeKeySource='none', providerHealthVerified=true
+    const afterExhaustion = await request(app)
+      .get('/api/ai/chat/status')
+      .set('Authorization', `Bearer ${budgetUserToken}`);
+    expect(afterExhaustion.body.providerHealthVerified).toBe(true);
+    expect(afterExhaustion.body.byokAllowed).toBe(true);
+    expect(afterExhaustion.body.activeKeySource).toBe('none');
+    expect(afterExhaustion.body.starterAllowance).toMatchObject({
+      enabled: true,
+      perUserLimit: 2,
+      used: 2,
+      remaining: 0,
+      userExhausted: true,
+    });
+
+    // Global cap reached for another user blocks with AI_GLOBAL_CAP_EXCEEDED
+    counters.set('global', 5);
+    const otherUser = signTestJwt('starter-user-2', 'starter2@devflow.test', Role.CLIENT);
+    const globalBlocked = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', `Bearer ${otherUser}`)
+      .send({ messages: [{ role: 'user', content: 'Global cap test' }] });
+    expect(globalBlocked.status).toBe(429);
+    expect(globalBlocked.body.error.code).toBe('AI_GLOBAL_CAP_EXCEEDED');
+
+    // A definite rejection refunds the reserved starter slot for user with remaining allowance
+    counters.set('global', 0);
+    const refundUser = signTestJwt('starter-user-3', 'starter3@devflow.test', Role.FREELANCER);
+    vi.spyOn(GeminiProvider.prototype, 'generateChatReply').mockRejectedValueOnce(
+      new AppError(429, 'AI_RATE_LIMITED', 'Request rejected')
+    );
+    const failedCall = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', `Bearer ${refundUser}`)
+      .send({ messages: [{ role: 'user', content: 'Should refund' }] });
+    expect(failedCall.status).toBe(429);
+    expect(counters.get('user:starter-user-3')).toBe(0);
   });
 });

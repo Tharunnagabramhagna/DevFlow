@@ -116,7 +116,7 @@ function normalizeMilestone(raw: any): Milestone {
     order: raw.order ?? raw.orderIndex ?? 0,
     amount: Number(raw.amount ?? raw.paymentAmount ?? 0),
     currency: raw.currency || 'USD',
-    dueDate: raw.dueDate || new Date().toISOString(),
+    dueDate: raw.dueDate || '',
     status: statusMap[raw.status] || raw.status || 'in_progress',
     requirements: Array.isArray(raw.requirements)
       ? raw.requirements.map((r: any, idx: number) =>
@@ -280,7 +280,7 @@ export const devFlowApi = {
    * Create a new milestone (disabled in Guest Mode)
    */
   async createMilestone(
-    milestoneData: { projectId: string; title: string; description: string; orderIndex: number; paymentAmount: number; currency: string; dueDate: string; requirements: string[] }
+    milestoneData: { projectId: string; title: string; description: string; orderIndex: number; paymentAmount: number; currency: string; dueDate?: string; requirements: string[] }
   ): Promise<{ data: Milestone; isMock: boolean }> {
     const { isGuest } = getSessionContext();
     if (isGuest) {
@@ -1708,11 +1708,74 @@ export const marketplaceApi = {
   },
 };
 
+export type PayPalSetupStatus = 'not_configured' | 'unverified' | 'verified' | 'failed';
+
+export interface PayPalAdminChecklist {
+  envFiles: string[];
+  variables: string[];
+  sandboxBaseUrl: string;
+  portalUrl: string;
+  restartCommand: string;
+}
+
+export interface PayPalSetupState {
+  status: PayPalSetupStatus;
+  label: 'Not configured' | 'Configured but unverified' | 'Verified in Sandbox' | 'Setup failed';
+  sandboxEndpoint: boolean;
+  invoiceSendingDisabled: true;
+  verifiedAt: string | null;
+  diagnostic: string | null;
+  canTestSandbox: boolean;
+  adminChecklist: PayPalAdminChecklist | null;
+}
+
+export const paypalSandboxApi = {
+  async testConnection(): Promise<{
+    status: PayPalSetupStatus;
+    label: string;
+    mode: string;
+    invoiceSendingDisabled: boolean;
+    verifiedAt: string | null;
+    diagnostic: string | null;
+  }> {
+    const res = await fetch(`${BASE_URL}/payments/paypal/test-sandbox`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      credentials: 'include',
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(12000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not verify PayPal Sandbox credentials.'),
+        parseApiErrorCode(json, 'PAYPAL_SANDBOX_TEST_FAILED'),
+        res.status
+      );
+    }
+    return json;
+  },
+};
+
+export interface AiStarterAllowanceStatus {
+  blockedReason: string | null;
+  enabled: boolean;
+  perUserLimit: number;
+  used: number;
+  remaining: number | null;
+  userExhausted: boolean;
+  globalCapEnabled: boolean;
+  globalRemaining: number | null;
+  globalExhausted: boolean;
+}
+
 export interface AiChatStatus {
   serverConfigured: boolean;
   aiProviderMode: string;
   model: string;
   providerHealthVerified?: boolean;
+  sharedQuotaUnavailable?: boolean;
+  starterAllowance?: AiStarterAllowanceStatus;
   sessionStoreScope?: string;
   byokAllowed: boolean;
   sessionKeyActive: boolean;
@@ -1741,6 +1804,7 @@ export interface AiChatMessagePayload {
 }
 
 export interface AiChatSendRequest {
+  keySource: 'server' | 'session';
   messages: AiChatMessagePayload[];
   projectId?: string;
   includeContext?: {
@@ -1753,6 +1817,8 @@ export interface AiChatSendResponse {
   reply: string;
   model: string;
   keySource: 'server' | 'session';
+  providerHealthVerified?: boolean;
+  starterAllowance?: AiStarterAllowanceStatus;
   latencyMs: number;
   usage: {
     promptTokens: number | null;

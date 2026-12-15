@@ -68,7 +68,7 @@ export class MarketplaceController {
       const user = assertVerifiedUser(req);
       assertClientOrAdmin(user.role);
       const body = AIRefineOpportunitySchema.parse(req.body);
-      const result = await marketplaceService.refineOpportunityWithAi(body);
+      const result = await marketplaceService.refineOpportunityWithAi(user.id, body);
       res.status(200).json(result);
     } catch (err) {
       next(err);

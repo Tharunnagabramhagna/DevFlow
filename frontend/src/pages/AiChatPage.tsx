@@ -37,30 +37,45 @@ const STARTER_PROMPTS = [
   'Explain how DevFlow handles exact-revision approvals and read-only invoice previews.',
 ];
 
-function formatErrorMessage(err: unknown): { code: string; message: string } {
+function formatErrorMessage(err: unknown, activeKeySource?: string): { code: string; message: string } {
   if (err instanceof AiChatRequestError) {
     if (err.code === 'AI_INVALID_KEY') {
       return {
         code: err.code,
-        message: 'Gemini rejected the active API key. Update or remove your session key in Integrations.',
+        message: 'Gemini rejected the active API key. Update or remove your session key below or in Integrations.',
+      };
+    }
+    if (err.code === 'AI_STARTER_EXHAUSTED') {
+      return {
+        code: err.code,
+        message: 'Your starter allowance is used up. You can use your personal Gemini key for this session below.',
+      };
+    }
+    if (err.code === 'AI_GLOBAL_CAP_EXCEEDED') {
+      return {
+        code: err.code,
+        message: "DevFlow's shared Gemini quota is unavailable right now. You can use your personal Gemini key for this session below.",
       };
     }
     if (err.code === 'AI_QUOTA_EXCEEDED') {
       return {
         code: err.code,
-        message: 'Gemini API quota exceeded for the active key. Wait briefly or check billing/quota.',
+        message:
+          activeKeySource === 'session'
+            ? 'Your personal Gemini API quota is unavailable or exhausted. Check billing or quota in Google AI Studio.'
+            : "DevFlow's shared Gemini quota is unavailable right now. You can use your personal Gemini key for this session below.",
       };
     }
     if (err.code === 'AI_RATE_LIMITED') {
       return {
         code: err.code,
-        message: 'Rate limit reached for AI chat requests. Wait a moment and retry.',
+        message: 'Gemini temporary rate limit reached. Wait a moment and click Retry.',
       };
     }
     if (err.code === 'AI_NOT_CONFIGURED') {
       return {
         code: err.code,
-        message: 'Gemini is not configured yet. Supply a personal session key in Integrations or configure GEMINI_API_KEY on the backend.',
+        message: 'Gemini is not configured yet. You can supply a personal key for this session.',
       };
     }
     if (err.code === 'AI_TIMEOUT') {
@@ -90,6 +105,10 @@ function AiChatWorkspace() {
   const [sending, setSending] = useState(false);
   const [statusNotice, setStatusNotice] = useState('');
   const [errorState, setErrorState] = useState<{ code: string; message: string } | null>(null);
+  const [showInlineByok, setShowInlineByok] = useState(false);
+  const [sessionKeyInput, setSessionKeyInput] = useState('');
+  const [savingSessionKey, setSavingSessionKey] = useState(false);
+  const [sessionKeyError, setSessionKeyError] = useState('');
 
   const abortRef = useRef<AbortController | null>(null);
   const logRef = useRef<HTMLDivElement | null>(null);
@@ -136,7 +155,7 @@ function AiChatWorkspace() {
   const canChat = status.activeKeySource !== 'none';
 
   async function runRequest(history: ChatTurn[]) {
-    if (!history.length || history[history.length - 1].role !== 'user') return;
+    if (!status || status.activeKeySource === 'none' || !history.length || history[history.length - 1].role !== 'user') return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -152,6 +171,7 @@ function AiChatWorkspace() {
     try {
       const response = await aiChatApi.sendMessage(
         {
+          keySource: status.activeKeySource,
           messages: trimmedHistory,
           ...(selectedProject
             ? {
@@ -178,11 +198,43 @@ function AiChatWorkspace() {
           contextTitle: response.contextIncluded?.projectTitle,
         },
       ]);
+      setStatus(prev => {
+        if (!prev) return prev;
+        const nextStarter = response.starterAllowance ?? prev.starterAllowance;
+        const sharedUnavailable = Boolean(prev.sharedQuotaUnavailable || nextStarter?.globalExhausted);
+        const userExhausted = Boolean(nextStarter?.userExhausted);
+        const byokAllowed = Boolean(!nextStarter?.enabled || userExhausted || sharedUnavailable);
+        const activeKeySource: 'server' | 'session' | 'none' =
+          prev.sessionKeyActive
+            ? 'session'
+            : !byokAllowed
+              ? 'server'
+              : 'none';
+        return {
+          ...prev,
+          providerHealthVerified: response.providerHealthVerified ?? prev.providerHealthVerified,
+          starterAllowance: nextStarter,
+          sharedQuotaUnavailable: sharedUnavailable,
+          byokAllowed,
+          activeKeySource,
+        };
+      });
     } catch (err) {
       if ((err as { name?: string })?.name === 'AbortError') {
         setStatusNotice('Request canceled.');
+        if (status.starterAllowance?.enabled) void loadWorkspace();
       } else {
-        setErrorState(formatErrorMessage(err));
+        const formatted = formatErrorMessage(err, status?.activeKeySource);
+        setErrorState(formatted);
+        if (
+          status.starterAllowance?.enabled ||
+          formatted.code === 'AI_KEY_SOURCE_CHANGED' ||
+          formatted.code === 'AI_STARTER_EXHAUSTED' ||
+          formatted.code === 'AI_QUOTA_EXCEEDED' ||
+          formatted.code === 'AI_GLOBAL_CAP_EXCEEDED'
+        ) {
+          void loadWorkspace();
+        }
       }
     } finally {
       if (abortRef.current === controller) {
@@ -238,7 +290,46 @@ function AiChatWorkspace() {
     }
   }
 
-  const canRetry = !sending && Boolean(errorState) && messages.length > 0 && messages[messages.length - 1].role === 'user';
+  async function handleSaveInlineSessionKey(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = sessionKeyInput.trim();
+    if (!trimmed || savingSessionKey) return;
+    setSavingSessionKey(true);
+    setSessionKeyError('');
+    try {
+      await aiChatApi.saveSessionKey(trimmed);
+      setSessionKeyInput('');
+      setShowInlineByok(false);
+      setErrorState(null);
+      setStatusNotice('Personal Gemini key saved for this session only.');
+      await loadWorkspace();
+    } catch (err) {
+      setSessionKeyError(err instanceof Error ? err.message : 'Could not save session Gemini key.');
+    } finally {
+      setSavingSessionKey(false);
+    }
+  }
+
+  async function handleClearInlineSessionKey() {
+    if (savingSessionKey) return;
+    setSavingSessionKey(true);
+    setSessionKeyError('');
+    try {
+      await aiChatApi.clearSessionKey();
+      setSessionKeyInput('');
+      setStatusNotice('Session Gemini key removed.');
+      await loadWorkspace();
+    } catch (err) {
+      setSessionKeyError(err instanceof Error ? err.message : 'Could not remove session Gemini key.');
+    } finally {
+      setSavingSessionKey(false);
+    }
+  }
+
+  const starter = status.starterAllowance;
+  const starterExhausted = Boolean(starter?.userExhausted);
+  const sharedQuotaUnavailable = Boolean(status.sharedQuotaUnavailable || starter?.globalExhausted);
+  const canRetry = canChat && !sending && Boolean(errorState) && messages.length > 0 && messages[messages.length - 1].role === 'user';
 
   return (
     <div className="ai-chat-shell">
@@ -251,23 +342,101 @@ function AiChatWorkspace() {
                 ? 'App-managed Gemini key'
                 : status.activeKeySource === 'session'
                   ? 'Personal session key active'
-                  : 'Gemini not configured'}
+                  : starterExhausted
+                    ? 'Your starter allowance is used up'
+                    : sharedQuotaUnavailable
+                      ? "DevFlow's shared Gemini quota is unavailable"
+                      : starter?.blockedReason ? 'Shared Gemini unavailable' : 'Gemini not configured'}
             </span>
           </div>
           <p className="ai-chat-muted">
-            Model: <strong>{status.model}</strong> · Provider health unverified until chat send
+            Model: <strong>{status.model}</strong> ·{' '}
+            {status.providerHealthVerified
+              ? 'Provider verified in live request'
+              : 'Provider health unverified until live send'}
           </p>
+          {starter?.blockedReason && <p className="ai-chat-muted">{starter.blockedReason}</p>}
+          {starter?.enabled && starter.perUserLimit > 0 && (
+            <p className="ai-chat-muted">
+              One-time starter allowance:{' '}
+              <strong>
+                {starter.userExhausted
+                  ? `0 of ${starter.perUserLimit} remaining`
+                  : `${starter.remaining ?? 0} of ${starter.perUserLimit} remaining`}
+              </strong>
+            </p>
+          )}
+          {starter?.enabled && (
+            <p className="ai-chat-muted">No automatic reset. Requests canceled or timed out after sending still count.</p>
+          )}
           {status.activeKeySource === 'session' && status.sessionKeyExpiresAt && (
             <p className="ai-chat-muted">
-              Session key expires {new Date(status.sessionKeyExpiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.
+              Session key expires {new Date(status.sessionKeyExpiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. Google may apply usage charges to your key.
             </p>
+          )}
+          {status.activeKeySource === 'session' && (
+            <button
+              type="button"
+              className="connection-action"
+              disabled={savingSessionKey}
+              onClick={() => void handleClearInlineSessionKey()}
+            >
+              <Trash2 size={14} />Remove session key
+            </button>
           )}
           {status.activeKeySource === 'none' && (
             <p className="ai-chat-muted">
               {status.byokAllowed
-                ? 'Supply a temporary personal Gemini key in Integrations, or ask your admin to configure GEMINI_API_KEY.'
+                ? 'Supply a temporary personal Gemini key for this session below, or manage settings in Integrations.'
                 : 'Remote AI chat is disabled on this server.'}
             </p>
+          )}
+          {status.byokAllowed && !status.sessionKeyActive && !showInlineByok && (
+            <button
+              type="button"
+              className="connection-action"
+              onClick={() => { setShowInlineByok(true); setSessionKeyError(''); }}
+            >
+              <KeyRound size={14} />Use my Gemini key for this session
+            </button>
+          )}
+          {status.byokAllowed && !status.sessionKeyActive && showInlineByok && (
+            <form className="ai-chat-byok-form" onSubmit={e => void handleSaveInlineSessionKey(e)}>
+              <p className="ai-chat-muted">
+                Google may apply usage charges directly to your key. Kept in server session memory only until logout, removal, or restart.
+              </p>
+              <label htmlFor="ai-chat-session-key">
+                Personal Gemini key (session only)
+                <input
+                  id="ai-chat-session-key"
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Paste your Gemini API key"
+                  value={sessionKeyInput}
+                  onChange={e => setSessionKeyInput(e.target.value)}
+                  disabled={savingSessionKey}
+                />
+              </label>
+              {sessionKeyError && <p className="ai-chat-muted" role="alert">{sessionKeyError}</p>}
+              <div className="ai-chat-actions">
+                <button
+                  type="submit"
+                  className="report-btn primary"
+                  disabled={savingSessionKey || sessionKeyInput.trim().length < 20}
+                >
+                  {savingSessionKey ? 'Saving…' : 'Use key for this session'}
+                </button>
+                <button
+                  type="button"
+                  className="report-btn"
+                  disabled={savingSessionKey}
+                  onClick={() => { setShowInlineByok(false); setSessionKeyInput(''); setSessionKeyError(''); }}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
           )}
           <Link className="connection-action" to="/integrations">
             {status.activeKeySource === 'none' ? 'Set up in Integrations' : 'Manage in Integrations'} <ArrowRight size={15} />
@@ -445,7 +614,20 @@ function AiChatWorkspace() {
                   <RefreshCw size={15} />Retry
                 </button>
               )}
-              {(errorState.code === 'AI_INVALID_KEY' || errorState.code === 'AI_NOT_CONFIGURED') && (
+              {status.byokAllowed && !status.sessionKeyActive && (
+                <button
+                  type="button"
+                  className="report-btn"
+                  onClick={() => { setShowInlineByok(true); setSessionKeyError(''); }}
+                >
+                  <KeyRound size={15} />Use my Gemini key for this session
+                </button>
+              )}
+              {(errorState.code === 'AI_INVALID_KEY' ||
+                errorState.code === 'AI_NOT_CONFIGURED' ||
+                errorState.code === 'AI_STARTER_EXHAUSTED' ||
+                errorState.code === 'AI_QUOTA_EXCEEDED' ||
+                errorState.code === 'AI_GLOBAL_CAP_EXCEEDED') && (
                 <Link className="report-btn" to="/integrations">
                   Open Integrations
                 </Link>

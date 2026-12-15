@@ -17,6 +17,7 @@ export interface AuthContextType {
   isAuthenticated: boolean;
   isClient: boolean;
   isDeveloper: boolean;
+  isAdmin: boolean;
   isGuest: boolean;
   githubConnected: boolean;
   shouldShowGitHubOnboarding: boolean;
@@ -377,6 +378,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isAuthenticated: Boolean(session?.user && !isGuestSession),
       isClient: effectiveRole === 'CLIENT',
       isDeveloper: effectiveRole === 'DEVELOPER',
+      isAdmin: Boolean(!isGuestSession && session?.user?.role === 'ADMIN'),
       isGuest: isGuestSession,
       githubConnected,
       shouldShowGitHubOnboarding,

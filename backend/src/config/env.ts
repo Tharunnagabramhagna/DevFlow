@@ -167,6 +167,8 @@ export const CombinedEnvSchema = z.object({
   AI_MODEL: z.preprocess(emptyToUndefined, z.string().trim().min(1).default('gemini-3.5-flash')),
   AI_REQUEST_TIMEOUT_MS: z.coerce.number().default(30000),
   AI_MAX_RETRIES: z.coerce.number().default(2),
+  AI_STARTER_ALLOWANCE_PER_USER: z.coerce.number().int().min(0).default(0),
+  AI_GLOBAL_STARTER_CAP: z.coerce.number().int().min(0).default(0),
 
   // PayPal Configuration
   PAYPAL_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().optional()),

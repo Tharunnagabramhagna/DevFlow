@@ -8,6 +8,7 @@ import { AuthCheckbox } from '@/components/auth/AuthCheckbox';
 import { RoleWelcomeSelector } from '@/components/auth/RoleWelcomeSelector';
 import { useAuth } from '@/contexts/AuthContext';
 import { EffectiveRole, UserRole } from '@/types';
+import { sanitizeAuthUrlError } from '@/utils/authError';
 import {
   Eye,
   EyeOff,
@@ -59,7 +60,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialRole }) => {
       location.search ||
       (window.location.hash.includes('?') ? window.location.hash.split('?')[1] : '');
     const params = new URLSearchParams(rawSearch);
-    const err = params.get('error');
+    const err = sanitizeAuthUrlError(params.get('error'));
     if (err) {
       setError(err);
     } else {

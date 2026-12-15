@@ -1094,3 +1094,11 @@ model GitHubAuthorizedRepo {
   @@index([fullName])
   @@map("github_authorized_repos")
 }
+
+model AiUsageCounter {
+  scope     String   @id
+  usedCount Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@map("ai_usage_counters")
+}

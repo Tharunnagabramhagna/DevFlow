@@ -338,6 +338,7 @@ export class MarketplaceService {
     }
 
     const ranking = await talentMatchingService.rankCandidatesForQuery({
+      actorId: clientId,
       naturalLanguageQuery: input.query,
       candidates: candidates.map(toSignalSource),
       explicitMandatorySkills: explicitMandatory,
@@ -423,9 +424,10 @@ export class MarketplaceService {
   }
 
   async refineOpportunityWithAi(
+    actorId: string,
     input: { title: string; description: string; expectedDuration?: string; budgetMin?: number; budgetMax?: number }
   ) {
-    const res = await aiOrchestrator.refineOpportunityScope(input);
+    const res = await aiOrchestrator.refineOpportunityScope(actorId, input);
     return {
       suggestion: res.data,
       modelName: res.modelName,

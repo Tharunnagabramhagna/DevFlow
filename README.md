@@ -4,14 +4,14 @@ Clients define milestones. Developers submit evidence. The client decides on a s
 
 ## Run locally
 
-Use Node.js 22, npm and a fresh local PostgreSQL 17 database. Run commands from the repository root. The backend has its own lockfile.
+Use Node.js 22 (CI) or 26 with npm and a fresh local PostgreSQL 17 database. Install dependencies with development packages included. Run commands from the repository root. The backend has its own lockfile.
 
 ```sh
 npm ci --include=optional
 npm ci --prefix backend
 ```
 
-Create an untracked root `.env`. Replace the database placeholders with your local credentials and database name. Generate a random JWT secret with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Keep it private. Existing shell and backend environment settings take precedence, so check that both the API and Prisma point to your disposable database before migrating.
+Use shell variables or create an untracked root `.env`. Replace the database placeholders with your local credentials and database name. Generate a random JWT secret with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Keep it private. Existing shell and backend environment settings take precedence, so check that both the API and Prisma point to your disposable database before migrating.
 
 ```dotenv
 NODE_ENV=development
@@ -43,6 +43,8 @@ Open [DevFlow](http://localhost:3000). Vite proxies `/api` to Express on port 30
 
 Submission freezes the evidence records, criteria, names, amount and currency. External links remain references. PostgreSQL protects the snapshots and their decisions. Earlier approvals without a revision stay unverified and cannot unlock a preview. Only the project client can decide. Optional note summaries use an already available on-device model on request. If unavailable, review the original note manually. Remote delivery analysis and invoice dispatch are disabled.
 
+Guest mode is a read-only sample. Use two registered accounts for a real delivery. Password reset email delivery is unavailable. GitHub sync, social sign-in and hosted AI require separate provider setup and are outside this local demo.
+
 ## Verify a release
 
 Use a separate, disposable database named `devflow_test` on `127.0.0.1` or `localhost`. Export **both** `DATABASE_URL` and `TEST_DATABASE_URL` in your shell with the same local PostgreSQL URL ending in `/devflow_test` and no query string. Stop the dev servers. The browser test starts its own server on port 5179 and adds fresh accounts and delivery records on every run.
@@ -55,14 +57,33 @@ npm test --prefix backend
 npm run build --prefix backend
 npm run build
 npx playwright install chromium
+node tests/e2e/financial.cjs
 npm run test:delivery
+npm run test:delivery -- --smoke
 ```
 
 For installed Chrome, skip the Chromium install and set `BROWSER_CHANNEL=chrome` in the shell. The [browser test](tests/e2e/delivery.cjs) uses two isolated sessions, blocks off-site browser requests, and counts backend fetch attempts and Prisma payment writes. It simulates model availability and a failed load. Screenshots go to `output/playwright/`. The [CI workflow](.github/workflows/delivery.yml) uses a fresh PostgreSQL service.
 
-## Before enabling payments
+The optional `--smoke` run repeats the journey and tests sign-in recovery, guest personas, role guards, navigation, route headings, keyboard focus and selected workspace actions. It also checks color tokens in both themes. A route check does not exercise every action on that page.
 
-Keep dispatch disabled pending sandbox reconciliation of partial captures and outstanding balances, settlement retries, refunds and exactly-once fee reversals, payouts and totals grouped by currency. Versioned agreements and verifiable delivery receipts follow that work.
+### Populated migration and recovery
+
+In a separate empty database, run this SQL regression with the PostgreSQL 17 client tools. Set local `PGUSER` and `PGPORT` as needed. The script expects the database name below and a loopback connection.
+
+```sh
+createdb -h 127.0.0.1 devflow_legacy
+psql -X -h 127.0.0.1 -d devflow_legacy -f tests/e2e/legacy.sql
+```
+
+The script applies the old schema, inserts synthetic evidence and an approval, rolls back the revision migration inside a transaction, reapplies it and checks that the old approval remains unbound. Use a fresh database for each run. The fixture executes SQL directly and has no Prisma migration history.
+
+For a populated local database, stop writes and save a custom-format `pg_dump -Fc` backup before migration. If a committed migration must be undone, restore the backup with `pg_restore --exit-on-error` into a new empty database. Check counts, evidence and approval links with the previous app revision before switching its local connection. Preserve the migrated database for comparison. A restore only contains data through the backup time.
+
+### Financial boundaries
+
+The financial check creates its own synthetic ledger outside the browser journey. It exercises the real database with signature verification stubbed and outbound fetch blocked. An early refund and mismatched currency deliberately produce error logs. The script must exit successfully. Client spend deducts gross refunds. Net receipts also deduct verified fees after fee reversals. Outstanding invoices subtract captured gross. Mixed reports offer a currency selector without exchange-rate conversion.
+
+Invoice creation stays disabled in both the HTTP controller and payment service. Provider settlement, payout execution, concurrent webhook ordering and production reconciliation remain unverified. Do not configure production services for these tests.
 
 ---
 

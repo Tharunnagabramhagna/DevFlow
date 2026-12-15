@@ -36,8 +36,13 @@ const site = express().use(express.static('frontend/dist')).use(app);
 const stamp = randomUUID().slice(0, 8);
 async function signup(browser, role, name) {
   const context = await browser.newContext({
+    locale: 'en-US',
     viewport: { width: 1440, height: 1050 },
     reducedMotion: 'reduce',
+  });
+  // Start from a known theme regardless of the host's browser preference.
+  await context.addInitScript(() => {
+    if (!localStorage.getItem('devflow_theme')) localStorage.setItem('devflow_theme', 'light');
   });
   const page = await context.newPage();
   page.setDefaultTimeout(6500);
@@ -62,6 +67,23 @@ async function signup(browser, role, name) {
   await page.locator('input[type=checkbox]').first().check();
   await page.locator('button[type=submit]').click();
   await page.waitForURL('**/#/dashboard');
+  if (process.argv.includes('--smoke')) {
+    const login = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    login.setDefaultTimeout(7000);
+    await login.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort());
+    await login.goto(origin + '/#/login/' + role);
+    await login.getByLabel(/Email Address/).fill(role + stamp + '@example.com');
+    const field = login.locator('#login-password');
+    const submit = login.locator('button[type=submit]');
+    await field.fill('Invalid!' + randomUUID());
+    await submit.click();
+    await login.getByRole('alert').waitFor();
+    await field.fill(password);
+    await field.press('Enter');
+    await login.waitForURL('**/#/dashboard');
+    await login.locator('.df').waitFor();
+    await login.close();
+  }
   return page;
 }
 async function measure(page, name) {
@@ -290,6 +312,7 @@ async function journey(client, browser) {
   await overview.waitForURL(projectUrl, { timeout: 6000 });
   await visible(overview, 'Revision 2');
   await overview.close();
+  if (process.argv.includes('--smoke')) await require('./workspace.cjs')(client, dev, browser, origin);
   const result = await prisma.milestone.findUniqueOrThrow({
     where: { id },
     include: {

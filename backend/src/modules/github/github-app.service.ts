@@ -145,6 +145,16 @@ function isRateLimitedResponse(response: Response, message: string): boolean {
   );
 }
 
+function checkAppRestriction(message: string) {
+  if (/owner of this application has been marked as spammy/i.test(message)) {
+    throw new ForbiddenError(
+      'GitHub restricted this application. The application owner must contact GitHub Support.',
+      undefined,
+      'GITHUB_APP_RESTRICTED'
+    );
+  }
+}
+
 function isSuspendedMessage(message: string): boolean {
   return /suspend/i.test(message);
 }
@@ -575,6 +585,7 @@ export class GitHubAppService {
     operation: 'mint_access_token' | 'get_installation'
   ): Promise<never> {
     const { message } = await readGitHubErrorBody(response);
+    checkAppRestriction(message);
 
     if (response.status === 401) {
       throw new UnauthorizedError(
@@ -642,6 +653,7 @@ export class GitHubAppService {
     installationId: number
   ): Promise<never> {
     const { message } = await readGitHubErrorBody(response);
+    checkAppRestriction(message);
 
     if (isRateLimitedResponse(response, message)) {
       // Do NOT invalidate the cached installation token when rate-limited

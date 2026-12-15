@@ -13,7 +13,7 @@ export class PromptSanitizer {
     },
     // Google / Gemini API Keys
     {
-      pattern: /\bAIza[0-9A-Za-z-_]{35}\b/g,
+      pattern: /\bAIza[0-9A-Za-z-_]{20,60}\b/g,
       replacement: '[REDACTED_GEMINI_KEY]',
     },
     // Bearer authorization headers

@@ -68,7 +68,8 @@ function normalizeProject(raw: any): Project {
     id: raw.id,
     name: raw.name || raw.title || 'Untitled Project',
     description: raw.description || '',
-    clientName: raw.clientName || raw.client?.name || 'Unassigned Client',
+    personal: raw.personal === true,
+    clientName: raw.personal ? 'Personal project' : raw.clientName || raw.client?.name || 'Unassigned Client',
     clientEmail: raw.clientEmail || raw.client?.email || '',
     githubRepo:
       raw.githubRepo ||
@@ -116,7 +117,7 @@ function normalizeMilestone(raw: any): Milestone {
     order: raw.order ?? raw.orderIndex ?? 0,
     amount: Number(raw.amount ?? raw.paymentAmount ?? 0),
     currency: raw.currency || 'USD',
-    dueDate: raw.dueDate || new Date().toISOString(),
+    dueDate: raw.dueDate || '',
     status: statusMap[raw.status] || raw.status || 'in_progress',
     requirements: Array.isArray(raw.requirements)
       ? raw.requirements.map((r: any, idx: number) =>
@@ -214,7 +215,7 @@ export const devFlowApi = {
   /**
    * Fetch all registered projects
    */
-  async getProjects(): Promise<{ data: Project[]; isMock: boolean }> {
+  async getProjects(): Promise<{ data: Project[]; isMock: boolean; error?: string }> {
     const { isGuest, token } = getSessionContext();
     if (isGuest) {
       return { data: demoProjects, isMock: true };
@@ -234,9 +235,9 @@ export const devFlowApi = {
         return { data: list.map(normalizeProject), isMock: false };
       }
     } catch {
-      // Do not replace authenticated user view with demo fixtures
+      // Distinguish missing results from an empty list.
     }
-    return { data: [], isMock: false };
+    return { data: [], isMock: false, error: 'Unable to load workspace records.' };
   },
 
   /**
@@ -262,9 +263,11 @@ export const devFlowApi = {
       body: JSON.stringify({
         title: projectData.name,
         description: projectData.description,
-        budget: projectData.totalBudget,
-        currency: projectData.currency,
-        ...repoFields,
+        ...(projectData.personal ? { personal: true } : {
+          budget: projectData.totalBudget,
+          currency: projectData.currency,
+          ...repoFields,
+        }),
       }),
       signal: AbortSignal.timeout(5000),
     });
@@ -280,17 +283,19 @@ export const devFlowApi = {
    * Create a new milestone (disabled in Guest Mode)
    */
   async createMilestone(
-    milestoneData: Omit<Milestone, 'id' | 'commitsCount'>
+    milestoneData: { projectId: string; title: string; description: string; orderIndex: number; paymentAmount?: number; currency: string; dueDate?: string; requirements: string[] }
   ): Promise<{ data: Milestone; isMock: boolean }> {
     const { isGuest } = getSessionContext();
     if (isGuest) {
       throw new Error('Guest Mode: Creating milestones requires signing in to an account.');
     }
 
-    const res = await fetch(`${BASE_URL}/projects/${milestoneData.projectId}/milestones`, {
+    const { projectId, paymentAmount, currency, ...fields } = milestoneData;
+    const planning = paymentAmount === undefined;
+    const res = await fetch(`${BASE_URL}/projects/${projectId}/milestones${planning ? '/planning' : ''}`, {
       method: 'POST',
       headers: getAuthHeaders(true),
-      body: JSON.stringify(milestoneData),
+      body: JSON.stringify(planning ? fields : milestoneData),
       signal: AbortSignal.timeout(3000),
     });
     if (res.ok) {
@@ -304,7 +309,7 @@ export const devFlowApi = {
   /**
    * Fetch project milestones
    */
-  async getMilestones(projectId?: string): Promise<{ data: Milestone[]; isMock: boolean }> {
+  async getMilestones(projectId?: string): Promise<{ data: Milestone[]; isMock: boolean; error?: string }> {
     const { isGuest, token } = getSessionContext();
     if (isGuest) {
       const filtered = projectId
@@ -328,9 +333,9 @@ export const devFlowApi = {
         return { data: list.map(normalizeMilestone), isMock: false };
       }
     } catch {
-      // Do not replace authenticated user view with demo fixtures
+      // Distinguish missing results from an empty list.
     }
-    return { data: [], isMock: false };
+    return { data: [], isMock: false, error: 'Unable to load workspace records.' };
   },
 
   /**
@@ -637,10 +642,10 @@ export const devFlowApi = {
   /**
    * Initiate authenticated GitHub App installation flow returning the installation URL
    */
-  async initiateGitHubAppInstall(returnPath = '/dashboard'): Promise<{ installUrl: string }> {
+  async initiateGitHubAppInstall(returnPath = '/dashboard'): Promise<{ installUrl: string; alreadyInstalled?: boolean }> {
     const { isGuest, token } = getSessionContext();
     if (isGuest || !token) {
-      throw new Error('Sign in with a Developer account to connect GitHub App.');
+      throw new Error('Sign in with a Developer account to link a GitHub repository.');
     }
 
     const res = await fetch(`${BASE_URL}/github/app/install`, {
@@ -652,7 +657,7 @@ export const devFlowApi = {
     });
 
     if (res.ok) {
-      return (await res.json()) as { installUrl: string };
+      return (await res.json()) as { installUrl: string; alreadyInstalled?: boolean };
     }
 
     const err = await res.json().catch(() => ({}));
@@ -720,7 +725,7 @@ export const devFlowApi = {
   /**
    * Connect an authorized repository from GitHub App installation to a project
    */
-  async connectProjectWithApp(projectId: string, input: { repoFullName: string; githubRepoId?: number }): Promise<ProjectGitHubActivity> {
+  async connectProjectWithApp(projectId: string, input: { repoFullName: string; githubRepoId?: number }): Promise<void> {
     const { isGuest, token } = getSessionContext();
     if (isGuest || !token) {
       throw new Error('Authentication required to connect a repository.');
@@ -734,12 +739,13 @@ export const devFlowApi = {
       signal: AbortSignal.timeout(12000),
     });
 
-    if (res.ok) {
-      return (await res.json()) as ProjectGitHubActivity;
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw Object.assign(new Error(result.error?.message || 'Repository link failed.'), { code: result.error?.code });
     }
-
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err?.error?.message || 'Failed to connect GitHub App repository to project.');
+    if (result.connected !== true || result.project?.id !== projectId || result.authMethod !== 'GITHUB_APP') {
+      throw new Error('Repository link could not be confirmed. Refresh to check the saved project.');
+    }
   },
 
   /**
@@ -766,7 +772,37 @@ export const devFlowApi = {
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.error?.message || 'Failed to sync GitHub App repository.');
   },
-  async initiateGitHubConnect(returnPath = '/dashboard'): Promise<{ authorizeUrl: string }> {
+  async reconcileGitHubAppInstallation(): Promise<{
+    repositories: GitHubRepositorySummary[];
+    reconciledRepoCount: number;
+  }> {
+    const { isGuest, token } = getSessionContext();
+    if (isGuest || !token) {
+      throw new Error('Authentication required to refresh GitHub repositories.');
+    }
+
+    const res = await fetch(`${BASE_URL}/github/app/reconcile`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      credentials: 'include',
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (res.ok) {
+      return await res.json();
+    }
+
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(err?.error?.message || 'Failed to refresh GitHub App repositories.') as Error & {
+      code?: string;
+    };
+    error.code = err?.error?.code;
+    throw error;
+  },
+  async initiateGitHubConnect(
+    returnPath = '/dashboard',
+    scopeMode: 'identity' | 'repo' = 'identity'
+  ): Promise<{ authorizeUrl: string }> {
     const { isGuest, token } = getSessionContext();
     if (isGuest || !token) {
       throw new Error('Sign in with a Developer account to connect GitHub.');
@@ -775,7 +811,8 @@ export const devFlowApi = {
     const res = await fetch(`${BASE_URL}/github/oauth/connect`, {
       method: 'POST',
       headers: getAuthHeaders(true),
-      body: JSON.stringify({ returnPath }),
+      credentials: 'include',
+      body: JSON.stringify({ returnPath, scopeMode }),
       signal: AbortSignal.timeout(5000),
     });
 
@@ -880,6 +917,34 @@ export const devFlowApi = {
 
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.error?.message || 'Failed to connect GitHub repository to project.');
+  },
+
+  /**
+   * Link a public GitHub repository ("owner/repo") to an eligible project using public metadata only
+   */
+  async connectPublicProjectRepo(projectId: string, repoFullName: string): Promise<ProjectGitHubActivity> {
+    const { isGuest, token } = getSessionContext();
+    if (isGuest || !token) {
+      throw new Error('Authentication required to link a public repository.');
+    }
+
+    const res = await fetch(`${BASE_URL}/github/projects/${projectId}/connect-public`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      body: JSON.stringify({ repoFullName }),
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (res.ok) {
+      return (await res.json()) as ProjectGitHubActivity;
+    }
+
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(
+      err?.error?.message || 'Failed to link public GitHub repository.'
+    ) as Error & { code?: string };
+    error.code = err?.error?.code;
+    throw error;
   },
 
   /**
@@ -1677,3 +1742,240 @@ export const marketplaceApi = {
   },
 };
 
+export type PayPalSetupStatus = 'not_configured' | 'unverified' | 'verified' | 'failed';
+
+export interface PayPalAdminChecklist {
+  envFiles: string[];
+  variables: string[];
+  sandboxBaseUrl: string;
+  portalUrl: string;
+  restartCommand: string;
+}
+
+export interface PayPalSetupState {
+  status: PayPalSetupStatus;
+  label: 'Not configured' | 'Configured but unverified' | 'Verified in Sandbox' | 'Setup failed';
+  sandboxEndpoint: boolean;
+  invoiceSendingDisabled: true;
+  verifiedAt: string | null;
+  diagnostic: string | null;
+  canTestSandbox: boolean;
+  adminChecklist: PayPalAdminChecklist | null;
+}
+
+export const paypalSandboxApi = {
+  async testConnection(): Promise<{
+    status: PayPalSetupStatus;
+    label: string;
+    mode: string;
+    invoiceSendingDisabled: boolean;
+    verifiedAt: string | null;
+    diagnostic: string | null;
+  }> {
+    const res = await fetch(`${BASE_URL}/payments/paypal/test-sandbox`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      credentials: 'include',
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(12000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not verify PayPal Sandbox credentials.'),
+        parseApiErrorCode(json, 'PAYPAL_SANDBOX_TEST_FAILED'),
+        res.status
+      );
+    }
+    return json;
+  },
+};
+
+export interface AiStarterAllowanceStatus {
+  blockedReason: string | null;
+  enabled: boolean;
+  perUserLimit: number;
+  used: number;
+  remaining: number | null;
+  userExhausted: boolean;
+  globalCapEnabled: boolean;
+  globalRemaining: number | null;
+  globalExhausted: boolean;
+}
+
+export interface AiChatStatus {
+  serverConfigured: boolean;
+  aiProviderMode: string;
+  model: string;
+  providerHealthVerified?: boolean;
+  sharedQuotaUnavailable?: boolean;
+  starterAllowance?: AiStarterAllowanceStatus;
+  sessionStoreScope?: string;
+  byokAllowed: boolean;
+  sessionKeyActive: boolean;
+  sessionKeyExpiresAt: string | null;
+  activeKeySource: 'server' | 'session' | 'none';
+  limits: {
+    maxMessageChars: number;
+    maxHistoryMessages: number;
+    maxTotalChars: number;
+    rateLimitWindowMs: number;
+    rateLimitMaxRequests: number;
+  };
+}
+
+export interface AiChatContextProject {
+  id: string;
+  title: string;
+  status: string;
+  milestoneCount: number;
+  hasRepository: boolean;
+}
+
+export interface AiChatMessagePayload {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AiChatSendRequest {
+  keySource: 'server' | 'session';
+  messages: AiChatMessagePayload[];
+  projectId?: string;
+  includeContext?: {
+    milestones?: boolean;
+    repositorySummary?: boolean;
+  };
+}
+
+export interface AiChatSendResponse {
+  reply: string;
+  model: string;
+  keySource: 'server' | 'session';
+  providerHealthVerified?: boolean;
+  starterAllowance?: AiStarterAllowanceStatus;
+  latencyMs: number;
+  usage: {
+    promptTokens: number | null;
+    completionTokens: number | null;
+  };
+  contextIncluded: {
+    projectTitle?: string;
+    milestonesCount?: number;
+    repositoryIncluded: boolean;
+  };
+}
+
+export class AiChatRequestError extends Error {
+  code: string;
+  status: number;
+
+  constructor(message: string, code = 'AI_CHAT_ERROR', status = 500) {
+    super(message);
+    this.name = 'AiChatRequestError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+function parseApiErrorCode(payload: any, fallback: string): string {
+  return payload?.error?.code || payload?.code || fallback;
+}
+
+export const aiChatApi = {
+  async getStatus(signal?: AbortSignal): Promise<AiChatStatus> {
+    const res = await fetch(`${BASE_URL}/ai/chat/status`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      signal: signal ?? AbortSignal.timeout(8000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not load AI chat status.'),
+        parseApiErrorCode(json, 'AI_STATUS_FAILED'),
+        res.status
+      );
+    }
+    return json as AiChatStatus;
+  },
+
+  async getContextProjects(signal?: AbortSignal): Promise<AiChatContextProject[]> {
+    const res = await fetch(`${BASE_URL}/ai/chat/projects`, {
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+      signal: signal ?? AbortSignal.timeout(8000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not load accessible projects.'),
+        parseApiErrorCode(json, 'AI_PROJECTS_FAILED'),
+        res.status
+      );
+    }
+    return (json?.projects || []) as AiChatContextProject[];
+  },
+
+  async saveSessionKey(apiKey: string): Promise<{ active: boolean; expiresAt: string }> {
+    const res = await fetch(`${BASE_URL}/ai/chat/session-key`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      credentials: 'include',
+      body: JSON.stringify({ apiKey }),
+      signal: AbortSignal.timeout(8000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not save session Gemini key.'),
+        parseApiErrorCode(json, 'AI_SESSION_KEY_ERROR'),
+        res.status
+      );
+    }
+    return {
+      active: Boolean(json?.active),
+      expiresAt: String(json?.expiresAt || ''),
+    };
+  },
+
+  async clearSessionKey(): Promise<void> {
+    const res = await fetch(`${BASE_URL}/ai/chat/session-key`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      signal: AbortSignal.timeout(8000),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'Could not remove session Gemini key.'),
+        parseApiErrorCode(json, 'AI_SESSION_KEY_ERROR'),
+        res.status
+      );
+    }
+  },
+
+  async sendMessage(
+    payload: AiChatSendRequest,
+    signal?: AbortSignal
+  ): Promise<AiChatSendResponse> {
+    const res = await fetch(`${BASE_URL}/ai/chat`, {
+      method: 'POST',
+      headers: getAuthHeaders(true),
+      credentials: 'include',
+      body: JSON.stringify(payload),
+      signal,
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new AiChatRequestError(
+        parseApiErrorMessage(json, 'AI chat request failed.'),
+        parseApiErrorCode(json, 'AI_PROVIDER_ERROR'),
+        res.status
+      );
+    }
+    return json as AiChatSendResponse;
+  },
+};

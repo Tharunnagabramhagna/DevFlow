@@ -11,6 +11,7 @@ import { storageService } from '../src/services/storage.service';
 vi.mock('../src/config/database', () => {
   const mockPrisma: any = {
     milestone: {
+      updateMany: vi.fn().mockResolvedValue({count: 1}),
       findUnique: vi.fn(),
       update: vi.fn(),
     },

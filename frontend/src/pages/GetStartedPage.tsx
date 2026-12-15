@@ -33,6 +33,8 @@ export const GetStartedPage: React.FC = () => {
   return (
     <AuthPageShell width="wide">
       <RoleWelcomeSelector
+        showGuestCard
+        showBottomPrompt
         title="Get Started with DevFlow"
         subtitle="Select how you plan to use DevFlow to create your account or explore in Demo Mode."
         error={error}

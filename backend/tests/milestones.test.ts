@@ -9,6 +9,9 @@ import { milestonesService } from '../src/modules/milestones/milestones.service'
 
 vi.mock('../src/config/database', () => {
   const mockPrisma: any = {
+    $queryRaw: vi.fn(),
+    milestoneRevision: {create: vi.fn().mockResolvedValue({id:'revision-1',submittedAt:new Date()})},
+    user: {findUniqueOrThrow: vi.fn().mockResolvedValue({name:'Developer'})},
     project: {
       findUnique: vi.fn(),
     },
@@ -55,7 +58,7 @@ describe('Phase 3: Milestones & Anti-Self-Approval Review Workflow', () => {
       (prisma.project.findUnique as any).mockResolvedValue({
         id: 'proj-1',
         title: 'Fintech API',
-        createdById: 'owner-1',
+        createdById: 'owner-1', clientId: 'owner-1',
         members: [{ userId: 'dev-1' }],
       });
 
@@ -96,7 +99,7 @@ describe('Phase 3: Milestones & Anti-Self-Approval Review Workflow', () => {
     it('rejects milestone creation when assigned developer is not a project member', async () => {
       (prisma.project.findUnique as any).mockResolvedValue({
         id: 'proj-1',
-        createdById: 'owner-1',
+        createdById: 'owner-1', clientId: 'owner-1',
         members: [{ userId: 'member-1' }], // dev-stranger is not a member!
       });
 
@@ -122,7 +125,7 @@ describe('Phase 3: Milestones & Anti-Self-Approval Review Workflow', () => {
       });
 
       await expect(
-        milestonesService.submitMilestone('dev-1', 'ms-no-evidence')
+        milestonesService.submitMilestone('dev-1', 'ms-no-evidence', Role.FREELANCER, {previousRevision:0,evidenceIds:[]})
       ).rejects.toThrow('Cannot submit milestone without evidence');
     });
 
@@ -131,8 +134,9 @@ describe('Phase 3: Milestones & Anti-Self-Approval Review Workflow', () => {
         id: 'ms-with-evidence',
         title: 'Sprint 1 Done',
         status: MilestoneStatus.IN_PROGRESS,
+        revisions: [],
         evidence: [{ id: 'ev-1', isDeleted: false }],
-        project: { id: 'proj-1', title: 'Proj 1', clientId: 'client-1', createdById: 'owner-1' },
+        project: { id: 'proj-1', title: 'Proj 1', clientId: 'client-1', client: {id:'client-1',name:'Client'}, members:[{userId:'dev-1'}], createdById: 'owner-1' },
       });
 
       (prisma.milestone.update as any).mockResolvedValue({
@@ -141,7 +145,7 @@ describe('Phase 3: Milestones & Anti-Self-Approval Review Workflow', () => {
         submittedById: 'dev-1',
       });
 
-      const updated = await milestonesService.submitMilestone('dev-1', 'ms-with-evidence');
+      const updated = await milestonesService.submitMilestone('dev-1', 'ms-with-evidence', Role.FREELANCER, {previousRevision:0,evidenceIds:['ev-1']});
 
       expect(updated.status).toBe(MilestoneStatus.EVIDENCE_SUBMITTED);
       expect(prisma.milestone.update).toHaveBeenCalledWith(
@@ -197,6 +201,7 @@ describe('Phase 3: Milestones & Anti-Self-Approval Review Workflow', () => {
         status: MilestoneStatus.EVIDENCE_SUBMITTED,
         submittedById: submitterId,
         assignedDeveloperId: submitterId,
+        revisions: [{id:'revision-1',clientId:clientApproverId,submittedById:submitterId}],
         project: { id: 'proj-1', title: 'Proj 1', clientId: clientApproverId },
       });
 
@@ -215,8 +220,8 @@ describe('Phase 3: Milestones & Anti-Self-Approval Review Workflow', () => {
 
       const result = await milestonesService.reviewMilestone(clientApproverId, 'ms-review-2', {
         decision: 'APPROVED',
-        feedback: 'Looks solid, all acceptance criteria verified.',
-      });
+        feedback: 'Looks solid, all acceptance criteria verified.', revisionId:'revision-1',
+      },Role.CLIENT);
 
       expect(result.milestone.status).toBe(MilestoneStatus.APPROVED);
       expect(prisma.milestoneApproval.create).toHaveBeenCalledWith(
@@ -249,6 +254,7 @@ describe('Phase 3: Milestones & Anti-Self-Approval Review Workflow', () => {
         status: MilestoneStatus.EVIDENCE_SUBMITTED,
         submittedById: submitterId,
         assignedDeveloperId: submitterId,
+        revisions: [{id:'revision-1',clientId:clientApproverId,submittedById:submitterId}],
         project: { id: 'proj-1', title: 'Proj 1', clientId: clientApproverId },
       });
 
@@ -264,9 +270,9 @@ describe('Phase 3: Milestones & Anti-Self-Approval Review Workflow', () => {
       });
 
       const result = await milestonesService.reviewMilestone(clientApproverId, 'ms-review-3', {
-        decision: 'REJECTED',
+        decision: 'REJECTED', revisionId:'revision-1',
         feedback: 'Edge case handling in auth flow failed.',
-      });
+      },Role.CLIENT);
 
       expect(result.milestone.status).toBe(MilestoneStatus.REJECTED);
       expect(prisma.notification.createMany).toHaveBeenCalledWith(

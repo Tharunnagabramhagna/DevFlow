@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { Prisma } from '@prisma/client';
+import { prisma } from '../src/config/database';
+import { describe, it, expect, vi } from 'vitest';
 import request from 'supertest';
 import jwt from 'jsonwebtoken';
 import { app } from '../src/app';
@@ -237,7 +239,11 @@ describe('Phase 2: HTTP Route Scaffolding & Input Validation', () => {
     }
   });
 
-  it('POST /api/auth/register returns 503 DATABASE_UNAVAILABLE when database is unreachable', async () => {
+  it('POST /api/auth/register returns 503 DATABASE_UNAVAILABLE when database is unreachable', async ({ onTestFinished }) => {
+    const lookup = vi.spyOn(prisma.user, 'findUnique').mockRejectedValueOnce(
+      new Prisma.PrismaClientInitializationError('Database unavailable', Prisma.prismaVersion.client, 'P1001')
+    );
+    onTestFinished(() => lookup.mockRestore());
     const res = await request(app)
       .post('/api/auth/register')
       .set('Origin', env.CLIENT_URL)
@@ -249,6 +255,7 @@ describe('Phase 2: HTTP Route Scaffolding & Input Validation', () => {
         role: 'CLIENT',
       });
 
+    expect(lookup).toHaveBeenCalledOnce();
     expect(res.status).toBe(503);
     expect(res.body.error.code).toBe('DATABASE_UNAVAILABLE');
   });

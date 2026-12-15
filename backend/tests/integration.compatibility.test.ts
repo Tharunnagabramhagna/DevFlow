@@ -232,7 +232,7 @@ describe('Phase 6: Frontend Integration & Telemetry Compatibility Suite', () => 
   });
 
   describe('Milestone Approval Compatibility (POST /api/milestones/:id/approval)', () => {
-    it('accepts frontend approval payload { status: "approved" } and reviews milestone', async () => {
+    it('rejects approval without a revision', async () => {
       (prisma.milestone.findUnique as any).mockResolvedValue({
         id: 'ms-compat-1',
         title: 'Compatibility Feature',
@@ -268,8 +268,8 @@ describe('Phase 6: Frontend Integration & Telemetry Compatibility Suite', () => 
           feedback: 'Looks good',
         });
 
-      expect(res.status).toBe(200);
-      expect(res.body.milestone.status).toBe(MilestoneStatus.APPROVED);
+      expect(res.status).toBe(400);
+      expect(prisma.milestoneApproval.create).not.toHaveBeenCalled();
     });
   });
 

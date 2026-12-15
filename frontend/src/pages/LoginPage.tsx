@@ -7,8 +7,8 @@ import { AuthDemoModeSection } from '@/components/auth/AuthDemoModeSection';
 import { AuthCheckbox } from '@/components/auth/AuthCheckbox';
 import { RoleWelcomeSelector } from '@/components/auth/RoleWelcomeSelector';
 import { useAuth } from '@/contexts/AuthContext';
-import { API_BASE_URL } from '@/config/api';
 import { EffectiveRole, UserRole } from '@/types';
+import { sanitizeAuthUrlError } from '@/utils/authError';
 import {
   Eye,
   EyeOff,
@@ -16,7 +16,6 @@ import {
   Mail,
   AlertCircle,
   Loader2,
-  CheckCircle2,
 } from 'lucide-react';
 
 export interface LoginPageProps {
@@ -54,8 +53,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialRole }) => {
   // UI & validation state
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
-  const [forgotPasswordSent, setForgotPasswordSent] = useState(false);
-  const [forgotPasswordLoading, setForgotPasswordLoading] = useState(false);
 
   // Synchronize role state with route & query parameters
   useEffect(() => {
@@ -63,14 +60,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialRole }) => {
       location.search ||
       (window.location.hash.includes('?') ? window.location.hash.split('?')[1] : '');
     const params = new URLSearchParams(rawSearch);
-    const err = params.get('error');
+    const err = sanitizeAuthUrlError(params.get('error'));
     if (err) {
       setError(err);
     } else {
       setError(null);
     }
     setFieldErrors({});
-    setForgotPasswordSent(false);
 
     const queryRole = toEffectiveRole(params.get('role'));
     const propRole = toEffectiveRole(initialRole);
@@ -153,31 +149,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialRole }) => {
     }
   };
 
-  const handleForgotPassword = async () => {
-    const emailTrimmed = email.trim().toLowerCase();
-    if (!emailTrimmed || !EMAIL_REGEX.test(emailTrimmed)) {
-      setFieldErrors((prev) => ({
-        ...prev,
-        email: 'Enter your email address above to receive a password reset link.',
-      }));
-      setError('Enter a valid email address above to receive a password reset link.');
-      return;
-    }
-
-    setForgotPasswordLoading(true);
-    setError(null);
-    setFieldErrors({});
-    try {
-      await fetch(`${API_BASE_URL}/auth/forgot-password`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: emailTrimmed }),
-      }).catch(() => {});
-      setForgotPasswordSent(true);
-      setTimeout(() => setForgotPasswordSent(false), 6000);
-    } finally {
-      setForgotPasswordLoading(false);
-    }
+  const handleForgotPassword = () => {
+    setError('Password reset emails are unavailable in this release.');
   };
 
   const isClient = selectedRole === 'CLIENT';
@@ -194,8 +167,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialRole }) => {
           error={error}
           isGuestSelectOpen={isGuestSelectOpen}
           guestLoading={guestLoading}
-          showBottomPrompt={false}
-          showGuestCard={false}
+          showBottomPrompt
+          bottomPromptText="New to DevFlow?"
+          bottomLinkLabel="Create account"
+          bottomLinkTo="/signup"
+          showGuestCard
           onSelectRole={handleSelectRole}
           onToggleGuestSelect={(open) => {
             setError(null);
@@ -204,11 +180,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialRole }) => {
           onContinueAsGuest={handleContinueAsGuest}
           clientTitle="Client Account"
           clientBadge="CLIENT ACCOUNT"
-          clientDescription="Hire developers, define project milestones, review evidence, approve deliverables and manage payments."
+          clientDescription="Set milestones, request changes and approve a delivery for invoice preview."
           clientCta="Continue as Client"
           developerTitle="Developer Account"
           developerBadge="DEVELOPER ACCOUNT"
-          developerDescription="Create projects, connect GitHub repositories, submit deliverable evidence and manage development milestones."
+          developerDescription="Join projects, submit evidence and respond to client feedback."
           developerCta="Continue as Developer"
         />
       ) : (
@@ -234,12 +210,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialRole }) => {
             </div>
           )}
 
-          {forgotPasswordSent && (
-            <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 text-xs flex items-start gap-2.5 animate-fadeIn">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>If an account matches that email, a password reset link has been dispatched.</span>
-            </div>
-          )}
+
 
           <SocialAuthButtons
             role={selectedRole}
@@ -294,10 +265,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ initialRole }) => {
                 <button
                   type="button"
                   onClick={handleForgotPassword}
-                  disabled={forgotPasswordLoading}
                   className="text-[11px] text-[#2563EB] hover:text-blue-600 dark:text-[#60A5FA] dark:hover:text-blue-300 font-medium underline underline-offset-2 cursor-pointer"
                 >
-                  {forgotPasswordLoading ? 'Dispatching...' : 'Forgot password?'}
+                  Forgot password?
                 </button>
               </div>
               <div className="relative">

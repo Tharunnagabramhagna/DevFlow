@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import request from 'supertest';
+import { Prisma } from '@prisma/client';
 import { app } from '../src/app';
 import { prisma } from '../src/config/database';
 import { env } from '../src/config/env';
@@ -526,6 +527,65 @@ describe('Google & Facebook Social OAuth 2.0 Integration Suite', () => {
       expect(res.status).toBe(302);
       expect(res.headers.location).toContain('http://localhost:3000/#/signup/developer?error=');
       expect(decodeURIComponent(res.headers.location)).toContain('cancelled');
+    });
+
+    it('never leaks raw Prisma errors, source paths, or stack traces into OAuth redirect URLs or HTTP errors', async () => {
+      const rawState = '8'.repeat(64);
+      const encryptedMetadata = encryptSecret(
+        JSON.stringify({
+          provider: 'google',
+          role: 'FREELANCER',
+          intent: 'login',
+          redirectUri: 'http://localhost:3001/api/auth/oauth/google/callback',
+        })
+      );
+
+      (prisma.oAuthState.findUnique as any).mockResolvedValue({
+        id: 'os-prisma-err',
+        stateHash: hashToken(rawState),
+        pkceVerifier: encryptedMetadata,
+        usedAt: null,
+        expiresAt: new Date(Date.now() + 60000),
+      });
+      (prisma.oAuthState.update as any).mockResolvedValue({ id: 'os-prisma-err' });
+
+      global.fetch = vi.fn().mockImplementation((url: string) => {
+        if (url === 'https://oauth2.googleapis.com/token') {
+          return Promise.resolve({ ok: true, json: async () => ({ access_token: 'tok' }) });
+        }
+        if (url === 'https://www.googleapis.com/oauth2/v3/userinfo') {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({ email: 'dev@example.test', email_verified: true, name: 'Dev User' }),
+          });
+        }
+        return Promise.reject(new Error(`Unexpected URL: ${url}`));
+      }) as any;
+
+      const leakedPrismaError = new Prisma.PrismaClientKnownRequestError(
+        'Invalid `this.prisma.user.findUnique()` invocation in C:\\DevFlow(From code to cash)\\backend\\src\\modules\\auth\\auth.service.ts:1319:49\nThe column `users.githubScopes` does not exist in the current database.',
+        { code: 'P2022', clientVersion: '5.22.0' }
+      );
+      (prisma.user.findUnique as any).mockRejectedValueOnce(leakedPrismaError);
+
+      const oauthRes = await request(app)
+        .get(`/api/auth/oauth/google/callback?code=code-err&state=${rawState}`)
+        .set('Cookie', [`devflow_oauth_state=${rawState}`]);
+
+      expect(oauthRes.status).toBe(302);
+      const location = decodeURIComponent(oauthRes.headers.location || '');
+      expect(location).toContain('http://localhost:3000/#/login/developer?error=');
+      expect(location).toContain('Authentication service is temporarily unavailable');
+      expect(location).not.toMatch(/prisma|githubScopes|auth\.service\.ts|C:\\|P2022/i);
+
+      // Direct password login with P2022 schema mismatch also returns sanitized 503 DATABASE_UNAVAILABLE
+      (prisma.user.findUnique as any).mockRejectedValueOnce(leakedPrismaError);
+      const loginRes = await request(app)
+        .post('/api/auth/login')
+        .send({ email: 'dev@example.test', password: 'Password123!' });
+      expect(loginRes.status).toBe(503);
+      expect(loginRes.body.error.code).toBe('DATABASE_UNAVAILABLE');
+      expect(JSON.stringify(loginRes.body)).not.toMatch(/githubScopes|auth\.service\.ts|P2022/);
     });
   });
 });

@@ -1,3 +1,4 @@
+import { assertPersonalProjectOwnerById, isPersonalProject } from './personalProject';
 import { Request, Response, NextFunction } from 'express';
 import { ProjectMemberRole } from '@prisma/client';
 import { projectsService } from './projects.service';
@@ -9,7 +10,7 @@ export class ProjectsController {
   async createProject(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
       const project = await projectsService.createProject(req.user!.id, req.body);
-      res.status(201).json(project);
+      res.status(201).json({ ...project, personal: isPersonalProject(project) });
     } catch (err) {
       next(err);
     }
@@ -60,6 +61,9 @@ export class ProjectsController {
 
   async getMembers(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!req.project && req.user?.role === 'ADMIN') {
+        await assertPersonalProjectOwnerById(req.params.id, req.user.id);
+      }
       const members = await projectsService.getMembers(req.params.id);
       res.status(200).json(members);
     } catch (err) {
@@ -69,6 +73,9 @@ export class ProjectsController {
 
   async updateMemberRole(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!req.project && req.user?.role === 'ADMIN') {
+        await assertPersonalProjectOwnerById(req.params.id, req.user.id);
+      }
       const member = await projectsService.updateMemberRole(
         req.user!.id,
         req.params.id,
@@ -83,6 +90,9 @@ export class ProjectsController {
 
   async removeMember(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!req.project && req.user?.role === 'ADMIN') {
+        await assertPersonalProjectOwnerById(req.params.id, req.user.id);
+      }
       const targetUserId = req.params.userId;
       const isSelf = req.user!.id === targetUserId;
       const isAdmin = req.user!.role === 'ADMIN';
@@ -110,6 +120,9 @@ export class ProjectsController {
 
   async getProjectInvitations(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!req.project && req.user?.role === 'ADMIN') {
+        await assertPersonalProjectOwnerById(req.params.id, req.user.id);
+      }
       const invitations = await projectsService.getProjectInvitations(req.params.id);
       res.status(200).json(invitations);
     } catch (err) {
@@ -119,6 +132,9 @@ export class ProjectsController {
 
   async cancelInvitation(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!req.project && req.user?.role === 'ADMIN') {
+        await assertPersonalProjectOwnerById(req.params.id, req.user.id);
+      }
       const result = await projectsService.cancelInvitation(req.params.id, req.params.invitationId);
       res.status(200).json(result);
     } catch (err) {
@@ -128,6 +144,9 @@ export class ProjectsController {
 
   async getProjectActivities(req: Request, res: Response, next: NextFunction): Promise<void> {
     try {
+      if (!req.project && req.user?.role === 'ADMIN') {
+        await assertPersonalProjectOwnerById(req.params.id, req.user.id);
+      }
       const activities = await activityService.getProjectActivities(req.params.id, req.query as any);
       res.status(200).json(activities);
     } catch (err) {

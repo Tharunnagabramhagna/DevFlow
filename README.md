@@ -1,3 +1,97 @@
+# DevFlow | Delivery review
+
+Clients define milestones. Developers submit evidence. The client decides on a specific revision. The last step in this release is an internal **Not sent** invoice preview.
+
+## Run locally
+
+Use Node.js 22 (CI) or 26 with npm and a fresh local PostgreSQL 17 database. Install dependencies with development packages included. Run commands from the repository root. The backend has its own lockfile.
+
+```sh
+npm ci --include=optional
+npm ci --prefix backend
+```
+
+Use shell variables or create an untracked root `.env`. Replace the database placeholders with your local credentials and database name. Generate a random JWT secret with `node -p "require('node:crypto').randomBytes(32).toString('hex')"`. Keep it private. Existing shell and backend environment settings take precedence, so check that both the API and Prisma point to your disposable database before migrating.
+
+```dotenv
+NODE_ENV=development
+DATABASE_URL=postgresql://USER:PASSWORD@127.0.0.1:5432/devflow_local
+JWT_SECRET=REPLACE_WITH_RANDOM_HEX
+CLIENT_URL=http://localhost:3000
+PORT=3001
+AI_PROVIDER=disabled
+```
+
+Leave `VITE_API_BASE_URL`, `VITE_BACKEND_URL` and external integration credentials unset. Start PostgreSQL before running these commands. No seed data or provider keys are needed.
+
+```sh
+npm run db:generate
+npm run db:migrate:deploy
+npm run dev:all
+```
+
+Open [DevFlow](http://localhost:3000). Vite proxies `/api` to Express on port 3001.
+
+## Demo in two sessions
+
+1. Register a client in one browser profile and a developer in a separate profile or private window. Keep both signed in.
+2. As the client, create a project, select the currency and invite the developer by their registered email. As the developer, refresh Projects and choose **Join project**. The invitation appears in the app.
+3. Refresh the client's project. Create two similarly named milestones with real amounts and one acceptance criterion per line. Open the intended milestone in both sessions.
+4. As the developer, save a delivery note, refresh to confirm it persisted and submit revision 1. As the client, refresh, read the criteria beside the evidence and request changes with feedback of at least five characters.
+5. Refresh as the developer, read the feedback, save another note and submit revision 2. As the client, refresh and compare revisions. Return to the current delivery and approve revision 2. A stale tab must reload before a new decision.
+6. Open **Preview invoice** and check the approved revision, client, currency and amount. Refreshing the preview reads the same approval. It creates no payment and sends nothing.
+
+Submission freezes the evidence records, criteria, names, amount and currency. External links remain references. PostgreSQL protects the snapshots and their decisions. Earlier approvals without a revision stay unverified and cannot unlock a preview. Only the project client can decide. Optional note summaries use an already available on-device model on request. If unavailable, review the original note manually. Remote delivery analysis and invoice dispatch are disabled.
+
+Guest mode is a read-only sample. Use two registered accounts for a real delivery. Password reset email delivery is unavailable. GitHub sync, social sign-in and hosted AI require separate provider setup and are outside this local demo.
+
+## Verify a release
+
+Use a separate, disposable database named `devflow_test` on `127.0.0.1` or `localhost`. Export **both** `DATABASE_URL` and `TEST_DATABASE_URL` in your shell with the same local PostgreSQL URL ending in `/devflow_test` and no query string. Stop the dev servers. The browser test starts its own server on port 5179 and adds fresh accounts and delivery records on every run.
+
+```sh
+npm run db:generate
+npm run db:migrate:deploy
+npm run typecheck
+npm test --prefix backend
+npm run build --prefix backend
+npm run build
+npx playwright install chromium
+node tests/e2e/financial.cjs
+npm run test:delivery
+npm run test:delivery -- --smoke
+```
+
+For installed Chrome, skip the Chromium install and set `BROWSER_CHANNEL=chrome` in the shell. The [browser test](tests/e2e/delivery.cjs) uses two isolated sessions, blocks off-site browser requests, and counts backend fetch attempts and Prisma payment writes. It simulates model availability and a failed load. Screenshots go to `output/playwright/`. The [CI workflow](.github/workflows/delivery.yml) uses a fresh PostgreSQL service.
+
+The optional `--smoke` run repeats the journey and tests sign-in recovery, guest personas, role guards, navigation, route headings, keyboard focus and selected workspace actions. It also checks color tokens in both themes. A route check does not exercise every action on that page.
+
+### Populated migration and recovery
+
+In a separate empty database, run this SQL regression with the PostgreSQL 17 client tools. Set local `PGUSER` and `PGPORT` as needed. The script expects the database name below and a loopback connection.
+
+```sh
+createdb -h 127.0.0.1 devflow_legacy
+psql -X -h 127.0.0.1 -d devflow_legacy -f tests/e2e/legacy.sql
+```
+
+The script applies the old schema, inserts synthetic evidence and an approval, rolls back the revision migration inside a transaction, reapplies it and checks that the old approval remains unbound. Use a fresh database for each run. The fixture executes SQL directly and has no Prisma migration history.
+
+For a populated local database, stop writes and save a custom-format `pg_dump -Fc` backup before migration. If a committed migration must be undone, restore the backup with `pg_restore --exit-on-error` into a new empty database. Check counts, evidence and approval links with the previous app revision before switching its local connection. Preserve the migrated database for comparison. A restore only contains data through the backup time.
+
+### Financial boundaries
+
+The financial check creates its own synthetic ledger outside the browser journey. It exercises the real database with signature verification stubbed and outbound fetch blocked. An early refund and mismatched currency deliberately produce error logs. The script must exit successfully. Client spend deducts gross refunds. Net receipts also deduct verified fees after fee reversals. Outstanding invoices subtract captured gross. Mixed reports offer a currency selector without exchange-rate conversion.
+
+Invoice creation stays disabled in both the HTTP controller and payment service. Provider settlement, payout execution, concurrent webhook ordering and production reconciliation remain unverified. Do not configure production services for these tests.
+
+---
+
+<details>
+<summary>Historical project overview and buildathon notes</summary>
+
+The original material below describes earlier plans and prototypes. Use the setup, release scope and verification steps above for the current workspace.
+
 <div align="center">
 
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F172A,50:6366F1,100:06B6D4&height=250&section=header&text=DevFlow&fontSize=75&fontColor=ffffff&animation=fadeIn&fontAlignY=35&desc=From%20Code%20to%20Cash&descAlignY=58&descSize=25" width="100%"/>
@@ -719,7 +813,21 @@ Review the database resources and Prisma configuration before applying database 
 
 Use appropriate development credentials for GitHub, the configured AI provider, and PayPal.
 
-PayPal sandbox credentials should be used during development and testing.
+Server-side environment files are loaded in priority order by `backend/src/config/env.ts`: `backend/.env` first, then root `.env` (using placeholders from `.env.example`; never commit real credentials). Restart the backend (`npm run dev`) after editing `.env` values.
+
+- **GitHub OAuth (Account Connection)**:
+  - Required server environment variables (placed in `backend/.env` or root `.env`; never exposed to regular users): `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, and optional `GITHUB_CALLBACK_URL`.
+  - Exact verified OAuth callback URL (`backend/src/modules/auth/auth.routes.ts` & `backend/src/modules/auth/auth.service.ts`): `http://localhost:3000/api/auth/github/callback` (default `${CLIENT_URL}/api/auth/github/callback` routed through Vite's `/api` proxy in `frontend/vite.config.ts` to backend port `3001`, or set `GITHUB_CALLBACK_URL` explicitly if targeting another origin).
+  - Account connection (`Connect GitHub`) requests identity-only scopes (`read:user user:email`), stores no broad `repo` OAuth token, and stays independent from project linking and GitHub App installations.
+- **PayPal Sandbox (Admin-verified preview only; invoice dispatch remains disabled)**:
+  - Create a Sandbox REST app in the [PayPal Developer Sandbox Dashboard](https://developer.paypal.com/dashboard/applications/sandbox).
+  - Set placeholders on the server: `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_BASE_URL=https://api-m.sandbox.paypal.com`, and optional `PAYPAL_WEBHOOK_ID`.
+  - Signed-in admins can run **Test Sandbox connection** inside **Integrations → PayPal** (`POST /api/payments/paypal/test-sandbox`), which only checks Sandbox OAuth credentials and refuses live PayPal URLs.
+- **Google Gemini Cloud Chat**:
+  - Set `AI_PROVIDER=gemini`, `GEMINI_API_KEY`, and `AI_MODEL` (default `gemini-3.5-flash`).
+  - Shared Gemini is off by default. Both `AI_STARTER_ALLOWANCE_PER_USER` (one-time per account) and `AI_GLOBAL_STARTER_CAP` (database-wide) must be positive. Either zero disables shared requests and skips the counter table. Apply [migration 14](docs/LOCAL_MIGRATION_14.md) before enabling both. Missing or inaccessible counters block shared requests.
+  - Counters persist across restarts and key changes. There is no scheduled reset. Each shared chat turn and each structured Gemini attempt (including retries) reserves both slots atomically. Definite chat provider rejections and pre-send cancellations release it. Timeouts, cancellations after sending and uncertain delivery still count. Personal turns require explicit session key selection and consume no starter capacity.
+  - When shared access is disabled, unavailable or exhausted, signed-in users can supply a session-only personal Gemini key in **Integrations** or **AI Chat** (held only in server memory; Google may apply usage charges to their key).
 
 ### 7. Start the Application
 
@@ -1108,3 +1216,5 @@ Production use involving financial transactions requires appropriate security va
 <img src="https://capsule-render.vercel.app/api?type=waving&color=0:0F172A,50:6366F1,100:06B6D4&height=130&section=footer" width="100%"/>
 
 </div>
+
+</details>

@@ -74,7 +74,7 @@ describe('Phase 4: AI HTTP API Endpoints & RBAC Protection', () => {
   });
 
   describe('Milestone AI Execution Endpoints', () => {
-    it('POST /api/milestones/:id/ai/pipeline runs full pipeline and returns 200', async () => {
+    it('POST /api/milestones/:id/ai/pipeline keeps repository analysis offline', async () => {
       const token = generateTestToken('member-1', 'member@devflow.dev');
 
       (prisma.milestone.findUnique as any).mockResolvedValue({
@@ -111,12 +111,8 @@ describe('Phase 4: AI HTTP API Endpoints & RBAC Protection', () => {
         .set('Authorization', `Bearer ${token}`)
         .send({ forceRefresh: true });
 
-      expect(res.status).toBe(200);
-      expect(res.body.verificationResult).toBeDefined();
-      expect(res.body.evidenceAnalysis).toBeDefined();
-      expect(res.body.milestoneVerification).toBeDefined();
-      expect(res.body.riskDetection).toBeDefined();
-      expect(res.body.paymentCoordination).toBeDefined();
+      expect(res.status).toBe(503);
+      expect(res.body.error.code).toBe('AI_UNAVAILABLE');
     });
 
     it('GET /api/milestones/:id/ai/results retrieves stored verification result', async () => {
@@ -147,7 +143,7 @@ describe('Phase 4: AI HTTP API Endpoints & RBAC Protection', () => {
   });
 
   describe('Project AI Monitoring Endpoints', () => {
-    it('POST /api/projects/:id/ai/monitoring runs project monitoring and returns 200', async () => {
+    it('POST /api/projects/:id/ai/monitoring keeps repository analysis offline', async () => {
       const token = generateTestToken('owner-user', 'owner@devflow.dev');
 
       (prisma.project.findUnique as any).mockResolvedValue({
@@ -169,10 +165,8 @@ describe('Phase 4: AI HTTP API Endpoints & RBAC Protection', () => {
         .set('Authorization', `Bearer ${token}`)
         .send({ forceRefresh: true });
 
-      expect(res.status).toBe(200);
-      expect(res.body.projectId).toBe('proj-mon');
-      expect(res.body.monitoring).toBeDefined();
-      expect(res.body.monitoring.projectHealth).toBeDefined();
+      expect(res.status).toBe(503);
+      expect(res.body.error.code).toBe('AI_UNAVAILABLE');
     });
   });
 });

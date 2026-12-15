@@ -15,10 +15,6 @@ import {
   Save,
   RotateCcw,
   X,
-  KeyRound,
-  Eye,
-  EyeOff,
-  Laptop,
   Info,
   CheckCircle2,
   AlertCircle,
@@ -94,7 +90,7 @@ export const SettingsPage: React.FC = () => {
   // Navigation & Layout states
   const { openMobileSidebar } = useSidebar();
   const { theme: currentTheme, setTheme } = useTheme();
-  const { user, isGuest, isClient } = useAuth();
+  const { user, isGuest, isClient, githubConnected } = useAuth();
 
   // Active Tab synchronized with URL query parameter
   const rawTab = (searchParams.get('tab') || '').toLowerCase();
@@ -114,12 +110,7 @@ export const SettingsPage: React.FC = () => {
   const [isSaving, setIsSaving] = useState(false);
 
   // Modals
-  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
-  const [twoFactorModalOpen, setTwoFactorModalOpen] = useState(false);
-  const [twoFactorSimulated, setTwoFactorSimulated] = useState(false);
   const [manageAccountModalOpen, setManageAccountModalOpen] = useState(false);
-  const [activeSessionDetailModal, setActiveSessionDetailModal] = useState<string | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
 
   // Toast feedback state
   const [toastMessage, setToastMessage] = useState<{ title: string; desc: string; type: 'success' | 'info' | 'error' } | null>(null);
@@ -338,7 +329,7 @@ export const SettingsPage: React.FC = () => {
         ai: { ...aiToSave },
       });
 
-      showToast('Settings Saved', 'All workspace preferences have been successfully updated.', 'success');
+      showToast('Settings Saved', 'Preferences saved in this browser.', 'success');
     } catch (err) {
       console.error(err);
       showToast('Save Failed', 'Unable to write preferences to browser storage.', 'error');
@@ -387,7 +378,7 @@ export const SettingsPage: React.FC = () => {
       setIsGuestGuardOpen(true);
       return;
     }
-    showToast('Sessions Terminated', 'All secondary desktop and mobile sessions have been logged out.', 'success');
+    showToast('Unavailable', 'Remote session management is unavailable.', 'info');
   };
 
   // Tabs Configuration
@@ -505,7 +496,7 @@ export const SettingsPage: React.FC = () => {
                     setGuardActionTitle('Change Password');
                     setIsGuestGuardOpen(true);
                   } else {
-                    setPasswordModalOpen(true);
+                    showToast('Unavailable', 'Password changes are unavailable here.', 'info');
                   }
                 }}
               />
@@ -527,13 +518,13 @@ export const SettingsPage: React.FC = () => {
               <SecurityTab
                 isGuest={isGuest}
                 isClient={isClient}
-                twoFactorSimulated={twoFactorSimulated}
+                twoFactorSimulated={false}
                 onOpenChangePassword={() => {
                   if (isGuest) {
                     setGuardActionTitle('Change Password');
                     setIsGuestGuardOpen(true);
                   } else {
-                    setPasswordModalOpen(true);
+                    showToast('Unavailable', 'Password changes are unavailable here.', 'info');
                   }
                 }}
                 onOpenTwoFactor={() => {
@@ -541,10 +532,10 @@ export const SettingsPage: React.FC = () => {
                     setGuardActionTitle('Two-Factor Authentication');
                     setIsGuestGuardOpen(true);
                   } else {
-                    setTwoFactorModalOpen(true);
+                    showToast('Unavailable', 'Two-factor setup is unavailable here.', 'info');
                   }
                 }}
-                onOpenSessionDetails={(sessionName) => setActiveSessionDetailModal(sessionName)}
+                onOpenSessionDetails={() => showToast('Demo', 'Session details are illustrative.', 'info')}
                 onTerminateOtherSessions={handleTerminateOtherSessions}
               />
             )}
@@ -563,7 +554,7 @@ export const SettingsPage: React.FC = () => {
               <IntegrationsTab
                 isGuest={isGuest}
                 isClient={isClient}
-                githubConnected={true}
+                githubConnected={isGuest ? true : githubConnected}
                 githubUsername={user?.githubUsername || undefined}
                 onNavigateToAiTab={() => handleTabChange('ai')}
                 onOpenIntegrationsHub={() => navigate(isClient ? '/dashboard' : '/integrations')}
@@ -625,239 +616,6 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {/* ================= MODALS SECTION ================= */}
-
-      {/* MODAL 1: CHANGE PASSWORD */}
-      {passwordModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200 dark:border-[#26344B] shadow-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#26344B]">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center">
-                  <KeyRound className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">Change Password</h3>
-                  <span className="text-[10px] text-amber-500 dark:text-amber-400 font-medium uppercase font-mono">
-                    Security Policy Validation
-                  </span>
-                </div>
-              </div>
-              <button
-                onClick={() => setPasswordModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-3.5 text-xs sm:text-sm">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Current Password
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    placeholder="Enter current password"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0C1524] border border-slate-200 dark:border-[#26344B] text-slate-900 dark:text-white text-xs sm:text-sm focus:outline-none focus:border-[#2563EB]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 dark:hover:text-white"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  New Password
-                </label>
-                <input
-                  type="password"
-                  placeholder="Minimum 8 characters"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0C1524] border border-slate-200 dark:border-[#26344B] text-slate-900 dark:text-white text-xs sm:text-sm focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                  Confirm New Password
-                </label>
-                <input
-                  type="password"
-                  placeholder="Repeat new password"
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0C1524] border border-slate-200 dark:border-[#26344B] text-slate-900 dark:text-white text-xs sm:text-sm focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
-
-              <div className="p-3 rounded-xl bg-blue-50/70 dark:bg-[#0C1524] border border-blue-200 dark:border-blue-900/40 text-xs text-blue-900 dark:text-blue-300 flex items-start gap-2.5">
-                <Info className="w-4 h-4 shrink-0 text-blue-500 mt-0.5" />
-                <span>
-                  Passwords require at least 8 characters, one number, and one uppercase letter. Never share passwords.
-                </span>
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-[#26344B]">
-              <button
-                type="button"
-                onClick={() => setPasswordModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPasswordModalOpen(false);
-                  showToast('Password Updated', 'New password has been verified and registered.', 'success');
-                }}
-                className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs sm:text-sm font-semibold cursor-pointer shadow-xs"
-              >
-                Save New Password
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 2: TWO-FACTOR AUTHENTICATION */}
-      {twoFactorModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200 dark:border-[#26344B] shadow-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#26344B]">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-emerald-500/10 text-emerald-500 flex items-center justify-center">
-                  <Shield className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white text-base">Two-Factor Authentication</h3>
-                  <span className="text-[10px] text-emerald-500 font-medium uppercase font-mono">
-                    TOTP Security Setup
-                  </span>
-                </div>
-              </div>
-              <button
-                onClick={() => setTwoFactorModalOpen(false)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-4 text-xs sm:text-sm">
-              <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                Scan this QR code with Google Authenticator or 1Password to bind TOTP authentication to your account.
-              </p>
-
-              <div className="w-36 h-36 mx-auto bg-white rounded-2xl p-3 flex flex-col items-center justify-center text-slate-800 text-center font-mono text-xs border border-slate-200 shadow-sm">
-                <div className="w-full h-full border-2 border-dashed border-slate-300 rounded-xl flex items-center justify-center text-slate-400">
-                  [TOTP QR CODE]
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5 text-center">
-                  Enter 6-digit confirmation code
-                </label>
-                <input
-                  type="text"
-                  maxLength={6}
-                  placeholder="000 000"
-                  className="w-full max-w-[200px] mx-auto block px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0C1524] border border-slate-200 dark:border-[#26344B] text-slate-900 dark:text-white font-mono text-center text-base tracking-widest focus:outline-none focus:border-[#2563EB]"
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-between pt-3 border-t border-slate-200 dark:border-[#26344B]">
-              {twoFactorSimulated && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTwoFactorSimulated(false);
-                    setTwoFactorModalOpen(false);
-                    showToast('2FA Disabled', 'Two-factor authentication has been turned off.', 'info');
-                  }}
-                  className="text-xs text-rose-500 hover:text-rose-600 font-semibold"
-                >
-                  Turn off 2FA
-                </button>
-              )}
-              <div className="flex items-center gap-2 ml-auto">
-                <button
-                  type="button"
-                  onClick={() => setTwoFactorModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs sm:text-sm text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
-                >
-                  Close
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTwoFactorSimulated(true);
-                    setTwoFactorModalOpen(false);
-                    showToast('2FA Activated', 'Two-factor authentication is now active.', 'success');
-                  }}
-                  className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs sm:text-sm font-semibold shadow-xs"
-                >
-                  Verify &amp; Activate
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 3: ACTIVE SESSION DETAIL */}
-      {activeSessionDetailModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs animate-in fade-in duration-150">
-          <div className="w-full max-w-md rounded-2xl bg-white dark:bg-[#111C30] border border-slate-200 dark:border-[#26344B] shadow-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-[#26344B]">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-blue-500/10 text-blue-500 flex items-center justify-center">
-                  <Laptop className="w-4 h-4" />
-                </div>
-                <h3 className="font-bold text-slate-900 dark:text-white text-base">Session Telemetry</h3>
-              </div>
-              <button
-                onClick={() => setActiveSessionDetailModal(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-white"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs sm:text-sm">
-              <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-[#0C1524] border border-slate-200 dark:border-[#26344B] space-y-2">
-                <div className="font-bold text-slate-900 dark:text-white">{activeSessionDetailModal}</div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  Client Runtime: Chrome / DevFlow Electron Wrapper v2.4
-                </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400">
-                  Host: Localhost Development Machine
-                </div>
-                <div className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>Authenticated Active Handshake</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-3 border-t border-slate-200 dark:border-[#26344B]">
-              <button
-                type="button"
-                onClick={() => setActiveSessionDetailModal(null)}
-                className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-blue-600 text-white text-xs sm:text-sm font-semibold cursor-pointer shadow-xs"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* MODAL 4: MANAGE ACCOUNT SUMMARY */}
       {manageAccountModalOpen && (

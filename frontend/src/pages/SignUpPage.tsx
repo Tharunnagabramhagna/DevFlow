@@ -8,6 +8,7 @@ import { AuthCheckbox } from '@/components/auth/AuthCheckbox';
 import { RoleWelcomeSelector } from '@/components/auth/RoleWelcomeSelector';
 import { useAuth } from '@/contexts/AuthContext';
 import { EffectiveRole, UserRole } from '@/types';
+import { sanitizeAuthUrlError } from '@/utils/authError';
 import {
   Eye,
   EyeOff,
@@ -74,7 +75,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({ initialRole }) => {
       location.search ||
       (window.location.hash.includes('?') ? window.location.hash.split('?')[1] : '');
     const params = new URLSearchParams(rawSearch);
-    const err = params.get('error');
+    const err = sanitizeAuthUrlError(params.get('error'));
     if (err) {
       setError(err);
     } else {
@@ -204,6 +205,7 @@ export const SignUpPage: React.FC<SignUpPageProps> = ({ initialRole }) => {
     <AuthPageShell width={selectedRole ? 'narrow' : 'wide'}>
       {!selectedRole ? (
         <RoleWelcomeSelector
+          showBottomPrompt
           title="Join DevFlow"
           subtitle="Select how you plan to use DevFlow to create your account."
           error={error}

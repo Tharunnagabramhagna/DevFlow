@@ -5,6 +5,7 @@
   "description": "DevFlow Backend Service — AI-Powered Milestone Intelligence & Payment Orchestration",
   "main": "dist/server.js",
   "scripts": {
+    "typecheck": "tsc --noEmit",
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",

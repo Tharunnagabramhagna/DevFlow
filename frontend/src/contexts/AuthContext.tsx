@@ -17,6 +17,7 @@ export interface AuthContextType {
   isAuthenticated: boolean;
   isClient: boolean;
   isDeveloper: boolean;
+  isAdmin: boolean;
   isGuest: boolean;
   githubConnected: boolean;
   shouldShowGitHubOnboarding: boolean;
@@ -220,6 +221,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!session?.user || isGuestSession || session.user.role === 'CLIENT') {
       return;
     }
+    // These two pages report saved state only. /github/status can probe GitHub.
+    if (/^#\/(integrations|analytics(?:\/development)?)\/?(?:\?|$)/.test(window.location.hash)) return;
     let active = true;
     fetch(`${API_BASE_URL}/github/status`, {
       headers: { Authorization: `Bearer ${session.accessToken}` },
@@ -375,6 +378,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isAuthenticated: Boolean(session?.user && !isGuestSession),
       isClient: effectiveRole === 'CLIENT',
       isDeveloper: effectiveRole === 'DEVELOPER',
+      isAdmin: Boolean(!isGuestSession && session?.user?.role === 'ADMIN'),
       isGuest: isGuestSession,
       githubConnected,
       shouldShowGitHubOnboarding,

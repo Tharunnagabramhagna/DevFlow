@@ -1,10 +1,8 @@
-import { Prisma, Payment, PaymentStatus, PaymentPayoutStatus, CaptureStatus, RefundStatus, CaptureFeeStatus, RefundFeeReversalStatus, Role, ProjectMemberRole, ActivityAction, NotificationType } from '@prisma/client';
-import crypto from 'crypto';
+import { Prisma, Payment, PaymentStatus, PaymentPayoutStatus, CaptureStatus, RefundStatus, CaptureFeeStatus, RefundFeeReversalStatus, Role, ActivityAction, NotificationType } from '@prisma/client';
 import { prisma } from '../../config/database';
-import { paypalService } from '../../services/paypal.service';
 import { activityService } from '../../services/activity.service';
 import { notificationService } from '../../services/notification.service';
-import { BadRequestError, NotFoundError, ForbiddenError, ConflictError } from '../../utils/errors';
+import { BadRequestError, NotFoundError, ForbiddenError } from '../../utils/errors';
 import { CreateInvoiceInput, CreateRefundInput, PaymentQueryInput } from './payments.schema';
 import logger from '../../utils/logger';
 
@@ -53,10 +51,10 @@ export class PaymentsService {
     // 4. Net Refund Deducted = gross refunds minus fee reversals
     const netRefundDeducted = Prisma.Decimal.max(new Prisma.Decimal(0), refundedAmount.minus(totalFeeReversals));
 
-    // 5. Net Received Amount = settled - fees - netRefundDeducted
+    // feeAmount already includes reversals. Subtract gross refunds exactly once.
     const netReceivedAmount = Prisma.Decimal.max(
       new Prisma.Decimal(0),
-      settledAmount.minus(feeAmount).minus(netRefundDeducted)
+      settledAmount.minus(feeAmount).minus(refundedAmount)
     );
 
     // 6. Transition payment status if applicable
@@ -68,8 +66,12 @@ export class PaymentsService {
         newStatus = PaymentStatus.REFUNDED;
       } else if (refundedAmount.greaterThan(0)) {
         newStatus = PaymentStatus.PARTIALLY_REFUNDED;
-      } else if (payment.status !== PaymentStatus.PAID) {
-        newStatus = PaymentStatus.PAID;
+      } else {
+        newStatus = settledAmount.lessThan(payment.snapshotAmount)
+          ? PaymentStatus.PARTIALLY_PAID
+          : PaymentStatus.PAID;
+      }
+      if (payment.payoutStatus === PaymentPayoutStatus.AWAITING_PAYMENT) {
         newPayoutStatus = PaymentPayoutStatus.PLATFORM_HELD;
       }
     }
@@ -83,210 +85,16 @@ export class PaymentsService {
         netRefundDeducted,
         netReceivedAmount,
         status: newStatus,
+        ...(newStatus === PaymentStatus.PAID && !payment.paidAt ? { paidAt: new Date() } : {}),
         payoutStatus: newPayoutStatus,
         lastReconciledAt: new Date(),
       },
     });
   }
 
-  /**
-   * Creates and dispatches a PayPal invoice for an approved milestone.
-   */
-  async createInvoice(actorId: string, input: CreateInvoiceInput, actorRole?: Role): Promise<Payment> {
-    if (actorRole === Role.FREELANCER) {
-      throw new ForbiddenError('Only a project client or owner (non-developer) can initiate payment invoicing');
-    }
-
-    const milestone = await prisma.milestone.findUnique({
-      where: { id: input.milestoneId },
-      include: {
-        project: {
-          include: {
-            client: true,
-            leadDeveloper: true,
-            createdBy: true,
-            members: true,
-          },
-        },
-        assignedDeveloper: true,
-      },
-    });
-
-    if (!milestone) {
-      throw new NotFoundError(`Milestone with ID ${input.milestoneId} not found`);
-    }
-
-    // Authorization check: Actor must be project OWNER, CLIENT, or global ADMIN (and never lead developer unless ADMIN)
-    const isOwner =
-      milestone.project.createdById === actorId ||
-      milestone.project.members.some((m) => m.userId === actorId && m.role === ProjectMemberRole.OWNER);
-    const isClient =
-      milestone.project.clientId === actorId ||
-      milestone.project.members.some((m) => m.userId === actorId && m.role === ProjectMemberRole.CLIENT);
-    const isLeadDeveloper = Boolean(milestone.project.leadDeveloperId && milestone.project.leadDeveloperId === actorId);
-
-    if (actorRole !== Role.ADMIN && (isLeadDeveloper || (!isOwner && !isClient))) {
-      throw new ForbiddenError('Only a project client or owner can initiate payment invoicing');
-    }
-
-    // Check active invoice constraint
-    const activePayment = await prisma.payment.findFirst({
-      where: {
-        milestoneId: milestone.id,
-        status: {
-          in: [
-            PaymentStatus.CREATING,
-            PaymentStatus.DRAFT,
-            PaymentStatus.SCHEDULED,
-            PaymentStatus.SENDING,
-            PaymentStatus.SENT,
-            PaymentStatus.PAID,
-            PaymentStatus.PAYMENT_PENDING,
-            PaymentStatus.PARTIALLY_PAID,
-            PaymentStatus.PARTIALLY_REFUNDED,
-            PaymentStatus.MANUAL_RECONCILIATION_REQUIRED,
-          ],
-        },
-      },
-    });
-
-    if (activePayment) {
-      throw new ConflictError(
-        `An active invoice already exists for this milestone (Status: ${activePayment.status}, Invoice: ${activePayment.paypalInvoiceId || activePayment.referenceId})`
-      );
-    }
-
-    // Determine payer and beneficiary
-    const payerEmail = milestone.project.client?.email || milestone.project.createdBy.email;
-    const beneficiaryEmail =
-      milestone.assignedDeveloper?.email ||
-      milestone.project.leadDeveloper?.email ||
-      milestone.project.createdBy.email;
-
-    // Calculate invoice version (V_n+1)
-    const priorPaymentsCount = await prisma.payment.count({
-      where: { milestoneId: milestone.id },
-    });
-    const invoiceVersion = priorPaymentsCount + 1;
-
-    const referenceId = `INV-${milestone.id.slice(0, 8).toUpperCase()}-V${invoiceVersion}`;
-    const idempotencyKey = crypto.randomUUID();
-
-    // -------------------------------------------------------------
-    // Phase 1: Database Reservation (Atomic Transaction)
-    // -------------------------------------------------------------
-    const initialPayment = await prisma.$transaction(async (tx) => {
-      const created = await tx.payment.create({
-        data: {
-          milestoneId: milestone.id,
-          createdById: actorId,
-          invoiceVersion,
-          status: PaymentStatus.CREATING,
-          payoutStatus: PaymentPayoutStatus.AWAITING_PAYMENT,
-          snapshotAmount: milestone.paymentAmount,
-          snapshotCurrency: milestone.currency,
-          payerEmail,
-          beneficiaryEmail,
-          idempotencyKey,
-          referenceId,
-        },
-      });
-
-      return created;
-    });
-
-    // -------------------------------------------------------------
-    // Phase 2: External HTTP API Call to PayPal REST API
-    // -------------------------------------------------------------
-    let paypalInvoice: any;
-    let paypalInvoiceUrl: string | undefined;
-
-    try {
-      paypalInvoice = await paypalService.createInvoice(
-        {
-          invoiceNumber: referenceId,
-          currency: milestone.currency,
-          recipientEmail: payerEmail,
-          recipientName: milestone.project.client?.name || 'Client',
-          items: [
-            {
-              name: milestone.title,
-              quantity: '1',
-              unit_amount: {
-                currency_code: milestone.currency,
-                value: milestone.paymentAmount.toString(),
-              },
-              description: input.note || milestone.description || undefined,
-            },
-          ],
-          memo: input.memo || `DevFlow Milestone Delivery: ${milestone.title}`,
-        },
-        idempotencyKey
-      );
-
-      // Automatically dispatch invoice to payer
-      const sendResult = await paypalService.sendInvoice(paypalInvoice.id);
-      paypalInvoiceUrl = sendResult.invoiceUrl || paypalInvoice.href;
-    } catch (err: any) {
-      logger.error('Failed to create/send PayPal invoice', { error: err.message, paymentId: initialPayment.id });
-
-      // Mark payment failed in DB
-      await prisma.payment.update({
-        where: { id: initialPayment.id },
-        data: {
-          status: PaymentStatus.FAILED,
-          errorMessage: err.message,
-        },
-      });
-
-      throw err;
-    }
-
-    // -------------------------------------------------------------
-    // Phase 3: Response Ingestion (Atomic Transaction)
-    // -------------------------------------------------------------
-    return await prisma.$transaction(async (tx) => {
-      const updatedPayment = await tx.payment.update({
-        where: { id: initialPayment.id },
-        data: {
-          status: PaymentStatus.SENT,
-          paypalInvoiceId: paypalInvoice.id,
-          paypalInvoiceUrl,
-        },
-      });
-
-      await activityService.logActivity(
-        {
-          projectId: milestone.projectId,
-          userId: actorId,
-          action: ActivityAction.INVOICE_SENT,
-          entityType: 'PAYMENT',
-          entityId: updatedPayment.id,
-          details: {
-            paypalInvoiceId: paypalInvoice.id,
-            amount: milestone.paymentAmount.toString(),
-            payerEmail,
-          },
-        },
-        tx
-      );
-
-      // Notify client that invoice is received
-      if (milestone.project.clientId) {
-        await notificationService.sendNotification(
-          {
-            userId: milestone.project.clientId,
-            type: NotificationType.INVOICE_RECEIVED,
-            title: 'Invoice Issued for Milestone',
-            message: `An invoice of $${milestone.paymentAmount} ${milestone.currency} was issued for milestone "${milestone.title}".`,
-            linkUrl: paypalInvoiceUrl,
-          },
-          tx
-        );
-      }
-
-      return updatedPayment;
-    });
+  // This release supports read-only previews only, including for internal callers.
+  async createInvoice(_actorId: string, _input: CreateInvoiceInput, _actorRole?: Role): Promise<never> {
+    throw new ForbiddenError('Invoice dispatch is disabled. Use the internal preview.', undefined, 'DISPATCH_DISABLED');
   }
 
   /**
@@ -320,6 +128,7 @@ export class PaymentsService {
     }
 
     if (payment.paypalInvoiceId) {
+      const { paypalService } = await import('../../services/paypal.service');
       await paypalService.cancelInvoice(payment.paypalInvoiceId, reason);
     }
 
@@ -442,6 +251,7 @@ export class PaymentsService {
     // -------------------------------------------------------------
     let paypalResponse: any;
     try {
+      const { paypalService } = await import('../../services/paypal.service');
       paypalResponse = await paypalService.refundCapture(
         capture.paypalCaptureId,
         {

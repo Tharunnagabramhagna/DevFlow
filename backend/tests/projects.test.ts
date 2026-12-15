@@ -32,6 +32,7 @@ vi.mock('../src/config/database', () => {
       deleteMany: vi.fn(),
     },
     projectInvitation: {
+      updateMany: vi.fn().mockResolvedValue({count: 1}),
       create: vi.fn(),
       findUnique: vi.fn(),
       findFirst: vi.fn(),
@@ -179,7 +180,7 @@ describe('Phase 3: Projects & Membership Management', () => {
       );
     });
 
-    it('admin user can retrieve all projects without creator restriction', async () => {
+    it('admin user retrieves shared projects while excluding other users personal projects', async () => {
       (prisma.project.count as any).mockResolvedValue(5);
       (prisma.project.findMany as any).mockResolvedValue([{ id: 'proj-1' }, { id: 'proj-2' }]);
 
@@ -192,7 +193,17 @@ describe('Phase 3: Projects & Membership Management', () => {
 
       expect(prisma.project.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          where: { isArchived: false },
+          where: expect.objectContaining({
+            isArchived: false,
+            AND: [
+              {
+                OR: [
+                  { createdById: 'admin-user' },
+                  { NOT: { clientId: null, leadDeveloperId: null, budget: null } },
+                ],
+              },
+            ],
+          }),
         })
       );
     });
@@ -207,6 +218,21 @@ describe('Phase 3: Projects & Membership Management', () => {
       await expect(
         projectsService.getProjectById('stranger-user', Role.FREELANCER, 'proj-secret')
       ).rejects.toThrow('Access denied. You are not a member of this project');
+    });
+
+    it('getProjectById denies ADMIN access to another owner private personal project', async () => {
+      (prisma.project.findUnique as any).mockResolvedValue({
+        id: 'proj-personal',
+        createdById: 'owner-user',
+        clientId: null,
+        leadDeveloperId: null,
+        budget: null,
+        members: [{ userId: 'owner-user' }],
+      });
+
+      await expect(
+        projectsService.getProjectById('admin-user', Role.ADMIN, 'proj-personal')
+      ).rejects.toThrow('Personal projects are private to their owner.');
     });
   });
 
@@ -311,7 +337,7 @@ describe('Phase 3: Projects & Membership Management', () => {
         where: { id: 'proj-1' },
         data: { leadDeveloperId: 'dev-user-id' },
       });
-      expect(prisma.projectInvitation.update).toHaveBeenCalledWith(
+      expect(prisma.projectInvitation.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ status: InvitationStatus.ACCEPTED }),
         })

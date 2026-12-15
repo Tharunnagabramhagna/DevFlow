@@ -193,7 +193,7 @@ describe('Phase 4: AI Orchestration & Multi-Agent Pipeline', () => {
   });
 
   describe('Retry & Fallback Resilience', () => {
-    it('switches to fallback provider and retries if primary provider throws', async () => {
+    it('retries the configured provider without switching to mock', async () => {
       const failingProvider = {
         name: 'failing-primary',
         generateStructured: vi
@@ -233,7 +233,8 @@ describe('Phase 4: AI Orchestration & Multi-Agent Pipeline', () => {
       const res = await aiOrchestrator.executeWithRetry(agent, {}, 2);
 
       expect(res.data.result).toBe('recovered');
-      expect(failingProvider.generateStructured).toHaveBeenCalledTimes(1);
+      expect(failingProvider.generateStructured).toHaveBeenCalledTimes(2);
+      expect((aiOrchestrator as any).fallbackProvider.generateStructured).not.toHaveBeenCalled();
     });
   });
 });

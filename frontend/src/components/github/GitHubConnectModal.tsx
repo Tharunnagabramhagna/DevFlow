@@ -35,19 +35,14 @@ export const GitHubConnectModal: React.FC<GitHubConnectModalProps> = ({
     setError(null);
     try {
       const { installUrl } = await devFlowApi.initiateGitHubAppInstall(returnPath);
-      window.location.href = installUrl;
+      if (new URL(installUrl).origin !== 'https://github.com') throw new Error('Invalid GitHub destination');
+      window.location.assign(installUrl);
     } catch (appErr: any) {
-      try {
-        const { authorizeUrl } = await devFlowApi.initiateGitHubConnect(returnPath);
-        window.location.href = authorizeUrl;
-      } catch (oauthErr: any) {
-        setError(
-          appErr?.message ||
-            oauthErr?.message ||
-            'Unable to start GitHub connection flow. Please check GitHub App configuration.'
-        );
-        setConnecting(false);
-      }
+      setError(
+        appErr?.message ||
+          'Unable to start GitHub repository authorization. Please check GitHub App configuration.'
+      );
+      setConnecting(false);
     }
   };
 
@@ -126,15 +121,13 @@ export const GitHubConnectModal: React.FC<GitHubConnectModalProps> = ({
             </div>
           </div>
 
-          {!oauthConfigured && !appInstalled && !error && (
+          {!appInstalled && !error && !oauthConfigured && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 flex items-start gap-2.5 text-xs text-amber-200">
               <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <div>
-                <p className="font-semibold text-amber-100">GitHub OAuth credentials not configured</p>
+                <p className="font-semibold text-amber-100">GitHub App access</p>
                 <p className="text-amber-200/80 mt-0.5">
-                  Add <code className="font-mono">GITHUB_CLIENT_ID</code> and{' '}
-                  <code className="font-mono">GITHUB_CLIENT_SECRET</code> to your root{' '}
-                  <code className="font-mono">.env</code> file to enable OAuth authorization, or skip for now.
+                  You will be redirected to GitHub to choose “Only select repositories” with read-only permissions.
                 </p>
               </div>
             </div>
@@ -169,7 +162,7 @@ export const GitHubConnectModal: React.FC<GitHubConnectModalProps> = ({
               </>
             ) : (
               <>
-                Connect GitHub
+                Link GitHub repository
                 <ArrowRight className="w-4 h-4" />
               </>
             )}

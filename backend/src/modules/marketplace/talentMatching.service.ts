@@ -326,6 +326,7 @@ export class TalentMatchingService {
   }
 
   async rankCandidatesForQuery(params: {
+    actorId: string;
     naturalLanguageQuery: string;
     candidates: CandidateSignalSource[];
     explicitMandatorySkills?: string[];
@@ -342,7 +343,7 @@ export class TalentMatchingService {
     assessments: Map<string, CandidateMatchAssessment>;
     aiModelName: string | null;
   }> {
-    const queryResult = await aiOrchestrator.analyzeTalentSearchQuery(params.naturalLanguageQuery);
+    const queryResult = await aiOrchestrator.analyzeTalentSearchQuery(params.actorId, params.naturalLanguageQuery);
     const mandatorySkills = Array.from(
       new Set([...(params.explicitMandatorySkills || []), ...queryResult.data.mandatorySkills])
     );
@@ -419,7 +420,7 @@ export class TalentMatchingService {
         )
         .slice(0, 12);
 
-      const rerankRes = await aiOrchestrator.evaluateTalentCandidates({
+      const rerankRes = await aiOrchestrator.evaluateTalentCandidates(params.actorId, {
         queryText: params.naturalLanguageQuery,
         mandatorySkills,
         preferredSkills,

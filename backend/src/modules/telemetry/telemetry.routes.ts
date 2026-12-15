@@ -1,3 +1,4 @@
+import { assertPersonalOwner, isPersonalProject, nonPersonalOrOwnerWhere } from '../projects/personalProject';
 import { Router, Request, Response, NextFunction } from 'express';
 import { prisma } from '../../config/database';
 import { env } from '../../config/env';
@@ -10,6 +11,11 @@ import {
 import { AgentType } from '../ai/ai.schema';
 import { authenticate, requireNonGuest, assertVerifiedUser } from '../../middleware/auth';
 import { ForbiddenError, NotFoundError } from '../../utils/errors';
+import { decryptSecret } from '../../utils/crypto';
+import { hasGitHubRepoScope } from '../auth/auth.service';
+import { aiChatService } from '../ai/aiChat.service';
+import { AI_SESSION_KEY_COOKIE } from '../ai/sessionKey.store';
+import { paypalService } from '../../services/paypal.service';
 import { computeFinancialSummary, parseTelemetryRange } from '../payments/financialSummary.service';
 
 export const telemetryRouter = Router();
@@ -58,7 +64,7 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
       typeof req.query.range === 'string' ? req.query.range : '30d'
     );
 
-    if (requestedProjectId && user.role !== Role.ADMIN) {
+    if (requestedProjectId) {
       const targetProject = await prisma.project.findUnique({
         where: { id: requestedProjectId },
         include: { members: { where: { userId: user.id } } },
@@ -66,13 +72,16 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
       if (!targetProject) {
         throw new NotFoundError(`Project with ID ${requestedProjectId} not found`);
       }
-      const hasAccess =
-        targetProject.createdById === user.id ||
-        targetProject.clientId === user.id ||
-        targetProject.leadDeveloperId === user.id ||
-        targetProject.members.length > 0;
-      if (!hasAccess) {
-        throw new ForbiddenError('Access denied. You do not have permission to view telemetry for this project.');
+      assertPersonalOwner(targetProject, user.id, 'Access denied. You do not have permission to view telemetry for this project.');
+      if (user.role !== Role.ADMIN) {
+        const hasAccess =
+          targetProject.createdById === user.id ||
+          targetProject.clientId === user.id ||
+          targetProject.leadDeveloperId === user.id ||
+          targetProject.members.length > 0;
+        if (!hasAccess) {
+          throw new ForbiddenError('Access denied. You do not have permission to view telemetry for this project.');
+        }
       }
     }
 
@@ -88,32 +97,18 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
               { members: { some: { userId: user.id } } },
             ],
           }
-        : requestedProjectId
-          ? { id: requestedProjectId, isArchived: false }
-          : undefined;
+        : {
+            ...(requestedProjectId ? { id: requestedProjectId } : {}),
+            isArchived: false,
+            ...nonPersonalOrOwnerWhere(user.id),
+          };
 
     const [
-      paidPayments,
-      pendingPayments,
       activeMilestones,
       passedVerifications,
       totalVerifications,
       totalProjects,
     ] = await Promise.all([
-      prisma.payment.aggregate({
-        where: {
-          status: PaymentStatus.PAID,
-          ...(projectScope ? { milestone: { project: projectScope } } : {}),
-        },
-        _sum: { settledAmount: true },
-      }),
-      prisma.payment.aggregate({
-        where: {
-          status: { in: [PaymentStatus.PENDING, PaymentStatus.SENT, PaymentStatus.CREATING] },
-          ...(projectScope ? { milestone: { project: projectScope } } : {}),
-        },
-        _sum: { snapshotAmount: true },
-      }),
       prisma.milestone.count({
         where: {
           status: {
@@ -140,8 +135,6 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
       }),
     ]);
 
-    const totalRevenuePaid = Number(paidPayments._sum.settledAmount || 0);
-    const pendingInvoicesAmount = Number(pendingPayments._sum.snapshotAmount || 0);
     const aiVerificationPassRate =
       totalVerifications > 0
         ? Math.round((passedVerifications / totalVerifications) * 100)
@@ -153,6 +146,26 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
       typeof (prisma as unknown as { milestone?: { findMany?: unknown } }).milestone?.findMany === 'function';
 
     if (!hasRichPrisma) {
+      const [paidPayments, pendingPayments] = await Promise.all([
+        prisma.payment.aggregate({
+          where: {
+            snapshotCurrency: 'USD',
+            status: PaymentStatus.PAID,
+            ...(projectScope ? { milestone: { project: projectScope } } : {}),
+          },
+          _sum: { settledAmount: true },
+        }),
+        prisma.payment.aggregate({
+          where: {
+            snapshotCurrency: 'USD',
+            status: { in: [PaymentStatus.PENDING, PaymentStatus.SENT, PaymentStatus.CREATING] },
+            ...(projectScope ? { milestone: { project: projectScope } } : {}),
+          },
+          _sum: { snapshotAmount: true },
+        }),
+      ]);
+      const totalRevenuePaid = Number(paidPayments._sum.settledAmount || 0);
+      const pendingInvoicesAmount = Number(pendingPayments._sum.snapshotAmount || 0);
       return res.status(200).json({
         totalRevenuePaid,
         pendingInvoicesAmount,
@@ -222,6 +235,7 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
           githubId: true,
           githubAccessToken: true,
           githubUsername: true,
+          githubScopes: true,
           githubConnectedAt: true,
         },
       }),
@@ -359,8 +373,8 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
     }));
 
     return res.status(200).json({
-      totalRevenuePaid,
-      pendingInvoicesAmount,
+      totalRevenuePaid: financials.receivedPaymentAmount,
+      pendingInvoicesAmount: financials.pendingPaymentAmount,
       activeMilestonesCount: activeMilestones,
       aiVerificationPassRate,
       totalVerifications,
@@ -379,7 +393,9 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
           oauthConfigured: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
           webhookConfigured: Boolean(env.GITHUB_WEBHOOK_SECRET || env.GITHUB_APP_WEBHOOK_SECRET),
           connected: Boolean(
-            (userRow?.githubId && userRow?.githubAccessToken) ||
+            (userRow?.githubId &&
+              (userRow as { githubScopes?: string | null })?.githubScopes !== 'REVOKED' &&
+              (userRow?.githubConnectedAt || userRow?.githubAccessToken)) ||
             (appInstallationRow && appInstallationRow.status === 'ACTIVE')
           ),
           username: userRow?.githubUsername ?? appInstallationRow?.accountLogin ?? null,
@@ -405,5 +421,169 @@ telemetryRouter.get('/', authenticate, requireNonGuest, async (req: Request, res
     });
   } catch (err) {
     next(err);
+  }
+});
+
+// Both page reads are local snapshots. Never validate a token or contact a provider here.
+function workspaceProjects(userId: string) {
+  return {
+    isArchived: false,
+    OR: [{ createdById: userId }, { clientId: userId }, { leadDeveloperId: userId }, { members: { some: { userId } } }],
+  };
+}
+
+telemetryRouter.get('/delivery', authenticate, requireNonGuest, async (req, res, next) => {
+  try {
+    const user = assertVerifiedUser(req);
+    const milestones = await prisma.milestone.findMany({
+      where: { project: workspaceProjects(user.id) },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+      select: {
+        id: true, title: true, status: true, createdAt: true, updatedAt: true,
+        project: { select: { id: true, title: true } },
+        revisions: {
+          orderBy: { number: 'desc' }, take: 1,
+          select: { number: true, approval: { select: { decision: true } } },
+        },
+      },
+    });
+    res.set('Cache-Control', 'private, no-store').json(milestones.map(({ revisions, ...row }) => ({
+      ...row,
+      revision: revisions[0]?.number ?? null,
+      decision: revisions[0]?.approval?.decision ?? null,
+    })));
+  } catch (error) {
+    next(error);
+  }
+});
+
+telemetryRouter.get('/connections', authenticate, requireNonGuest, async (req, res, next) => {
+  try {
+    const { id: userId, role } = assertVerifiedUser(req);
+    const developer = role !== Role.CLIENT;
+    const [installations, userRow, projects] = await Promise.all([
+      prisma.gitHubAppInstallation.findMany({
+        where: { userId }, orderBy: { updatedAt: 'desc' },
+        select: {
+          id: true, installationId: true, status: true, accountId: true,
+          accountLogin: true, accountType: true, repositorySelection: true,
+          authorizedRepos: {
+            orderBy: { fullName: 'asc' },
+            select: { githubRepoId: true, fullName: true, defaultBranch: true, isPrivate: true },
+          },
+        },
+      }),
+      prisma.user.findUnique({
+        where: { id: userId },
+        select: { githubId: true, githubAccessToken: true, githubUsername: true, githubScopes: true, githubConnectedAt: true },
+      }),
+      prisma.project.findMany({
+        where: workspaceProjects(userId),
+        orderBy: { title: 'asc' },
+        select: {
+          id: true, title: true, githubRepoName: true, githubRepoOwner: true,
+          githubSyncedAt: true, githubSyncStatus: true, githubInstallationRecordId: true,
+          createdById: true, leadDeveloperId: true, clientId: true, budget: true, githubVisibility: true,
+          members: { where: { userId }, select: { role: true } },
+        },
+      }),
+    ]);
+
+    let oauthLinked = false;
+    let oauthRepoAccess = false;
+    let oauthReauthRequired = false;
+    const oauthUsername = userRow?.githubUsername ?? null;
+    if (userRow?.githubScopes === 'REVOKED') {
+      oauthReauthRequired = true;
+    } else if (userRow?.githubId && userRow?.githubAccessToken && hasGitHubRepoScope(userRow.githubScopes)) {
+      try {
+        decryptSecret(userRow.githubAccessToken);
+        oauthLinked = true;
+        oauthRepoAccess = true;
+      } catch {
+        oauthReauthRequired = true;
+      }
+    } else if (userRow?.githubId && userRow?.githubConnectedAt) {
+      oauthLinked = true;
+      oauthRepoAccess = false;
+    }
+
+    const active = installations.find(i => i.status === 'ACTIVE');
+    const latestInstallation = active || installations[0];
+    const app = active ? 'installed'
+      : installations.some(i => i.status === 'SUSPENDED') ? 'suspended' : 'not-installed';
+    const appUninstalled = !active && app === 'not-installed' && installations.some(i => i.status === 'UNINSTALLED');
+    // Match the personal account restriction in github-app-install.service.
+    const appAllowedForUser = !userRow?.githubId || !env.GITHUB_APP_ALLOWED_ACCOUNT_ID ||
+      String(userRow.githubId) === env.GITHUB_APP_ALLOWED_ACCOUNT_ID;
+    const appRestrictedByAllowlist = Boolean(
+      env.GITHUB_APP_ALLOWED_ACCOUNT_ID && userRow?.githubId && String(userRow.githubId) !== env.GITHUB_APP_ALLOWED_ACCOUNT_ID
+    );
+    const allowed = appAllowedForUser &&
+      (!active || (active.accountType === 'User' && String(active.accountId) === env.GITHUB_APP_ALLOWED_ACCOUNT_ID));
+    const appConfigured = Boolean(allowed && env.GITHUB_APP_ID && env.GITHUB_APP_SLUG && env.GITHUB_APP_ALLOWED_ACCOUNT_ID &&
+      (env.GITHUB_APP_PRIVATE_KEY || env.GITHUB_APP_PRIVATE_KEY_BASE64));
+    const paypalSetup = paypalService.getSetupState();
+    const paypalConfigured = paypalSetup.status !== 'not_configured';
+    const sandbox = paypalSetup.sandboxEndpoint;
+    const gemini = await aiChatService.getStatus(userId, req.cookies?.[AI_SESSION_KEY_COOKIE]);
+    res.set('Cache-Control', 'private, no-store').json({
+      github: {
+        app,
+        appUninstalled,
+        appConfigured,
+        appRestrictedByAllowlist,
+        appSlug: appConfigured ? env.GITHUB_APP_SLUG || null : null,
+        appAccountLogin: latestInstallation?.accountLogin ?? null,
+        appAccountType: latestInstallation?.accountType ?? null,
+        appInstallationId: active ? active.installationId : null,
+        appManageInstallationId:
+          active?.installationId ?? (app === 'suspended' ? latestInstallation?.installationId ?? null : null),
+        appRepositorySelection: active ? active.repositorySelection : null,
+        authorizedRepos: allowed && active ? active.authorizedRepos : [],
+        oauthLinked,
+        oauthRepoAccess,
+        oauthUsername: oauthLinked || oauthReauthRequired ? oauthUsername : null,
+        oauthReauthRequired,
+        oauthConfigured: Boolean(env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET),
+        projects: projects.map(p => ({
+          id: p.id, title: p.title, personal: isPersonalProject(p),
+          repository: p.githubRepoOwner && p.githubRepoName ? p.githubRepoOwner + '/' + p.githubRepoName : null,
+          visibility: p.githubVisibility ?? null,
+          // A relink may leave an older repository's sync date on the project.
+          syncedAt: p.githubSyncStatus === 'SYNCED' && p.githubRepoOwner && p.githubRepoName ? p.githubSyncedAt : null,
+          syncMethod: p.githubInstallationRecordId
+            ? (appConfigured && p.githubInstallationRecordId === active?.id ? 'app' : null)
+            : (oauthRepoAccess ? 'oauth' : (p.githubVisibility === 'public' && p.githubRepoOwner && p.githubRepoName ? 'public' : null)),
+          canManage: developer && (role === Role.ADMIN || p.createdById === userId || p.leadDeveloperId === userId ||
+            p.members.some(m => ['LEAD_DEVELOPER', 'MEMBER', 'OWNER'].includes(m.role))),
+        })),
+      },
+      paypal: paypalConfigured ? (sandbox ? 'sandbox' : 'configured') : 'not-configured',
+      paypalSetup: {
+        ...paypalSetup,
+        canTestSandbox: role === Role.ADMIN,
+        adminChecklist:
+          role === Role.ADMIN
+            ? {
+                envFiles: ['backend/.env', '.env'],
+                variables: [
+                  'PAYPAL_CLIENT_ID',
+                  'PAYPAL_CLIENT_SECRET',
+                  'PAYPAL_BASE_URL',
+                  'PAYPAL_WEBHOOK_ID',
+                ],
+                sandboxBaseUrl: 'https://api-m.sandbox.paypal.com',
+                portalUrl: 'https://developer.paypal.com/dashboard/applications/sandbox',
+                restartCommand: 'npm run dev',
+              }
+            : null,
+      },
+      ai: gemini.serverConfigured ? 'configured'
+        : env.AI_PROVIDER === 'mock' ? 'simulation' : 'disabled',
+      gemini,
+    });
+  } catch (error) {
+    next(error);
   }
 });

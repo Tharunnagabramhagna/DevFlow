@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search,
+  Bot,
   LayoutDashboard,
   FolderGit2,
   CheckCircle2,
@@ -197,10 +198,23 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           onClose();
         },
       },
-      {
-        id: 'nav-settings',
-        category: 'Pages',
-        title: 'Platform Settings',
+        {
+          id: 'nav-ai-chat',
+          category: 'Pages',
+          title: 'AI Chat Assistant',
+          subtitle: 'Read-only Gemini workspace chat and session key status',
+          icon: Bot,
+          badge: 'Gemini',
+          badgeColor: 'blue',
+          action: () => {
+            navigate('/ai-chat');
+            onClose();
+          },
+        },
+        {
+          id: 'nav-settings',
+          category: 'Pages',
+          title: 'Platform Settings',
         subtitle: 'Workspace preferences & account security',
         icon: Settings,
         action: () => {

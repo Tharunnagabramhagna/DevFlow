@@ -3,6 +3,7 @@ import { ProjectMemberRole } from '@prisma/client';
 import { authenticate, requireNonGuest } from '../../middleware/auth';
 import { requireProjectRole } from '../../middleware/projectAuth';
 import { validateBody, validateQuery } from '../../middleware/validate';
+import { projectsService } from './projects.service';
 import { projectsController } from './projects.controller';
 import {
   CreateProjectSchema,
@@ -30,6 +31,12 @@ router.get(
   validateQuery(ProjectQuerySchema),
   projectsController.getProjects
 );
+
+router.get(['/delivery', '/:projectId/delivery'], async (req, res, next) => {
+  try {
+    res.json(await projectsService.deliveryIndex(req.user!.id, req.params.projectId));
+  } catch (err) { next(err); }
+});
 
 // Individual Project Operations
 router.get(

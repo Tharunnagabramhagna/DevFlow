@@ -1,7 +1,46 @@
 import { Request, Response, NextFunction, CookieOptions } from 'express';
+import { Prisma } from '@prisma/client';
 import { env } from '../../config/env';
 import { authService } from './auth.service';
-import { ForbiddenError } from '../../utils/errors';
+import { AppError, ForbiddenError } from '../../utils/errors';
+import logger from '../../utils/logger';
+import { AI_SESSION_KEY_COOKIE, sessionGeminiKeyStore } from '../ai/sessionKey.store';
+import { GITHUB_APP_INSTALL_STATE_COOKIE } from '../github/github-app-install.service';
+
+function isDatabaseFailure(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError ||
+    err instanceof Prisma.PrismaClientInitializationError ||
+    err instanceof Prisma.PrismaClientValidationError ||
+    err instanceof Prisma.PrismaClientUnknownRequestError ||
+    err instanceof Prisma.PrismaClientRustPanicError
+  );
+}
+
+function toSafeOAuthRedirectError(err: unknown, providerLabel: string): string {
+  if (err instanceof AppError) {
+    const clean = err.message.replace(/[\r\n]+/g, ' ').trim();
+    if (
+      clean &&
+      clean.length <= 240 &&
+      !/[A-Za-z]:\\|\/(?:backend|frontend|src|node_modules)\/|prisma\./i.test(clean)
+    ) {
+      return clean;
+    }
+  }
+
+  const errObj = err && typeof err === 'object' ? (err as { name?: unknown; code?: unknown }) : {};
+  logger.error(`${providerLabel} OAuth callback failed`, {
+    provider: providerLabel.toLowerCase(),
+    errorType: typeof errObj.name === 'string' ? errObj.name : 'UnknownError',
+    ...(typeof errObj.code === 'string' ? { code: errObj.code } : {}),
+  });
+
+  if (isDatabaseFailure(err)) {
+    return 'Authentication service is temporarily unavailable. Please try again shortly.';
+  }
+  return `${providerLabel} authentication could not be completed. Please try again.`;
+}
 
 const getRefreshTokenCookieName = (): string => {
   const isProd = env.NODE_ENV === 'production';
@@ -29,6 +68,8 @@ export class AuthController {
     try {
       const { user, accessToken, rawRefreshToken } = await authService.register(req.body);
 
+      res.clearCookie('devflow_oauth_state', { path: '/' });
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
       res.cookie(getRefreshTokenCookieName(), rawRefreshToken, getRefreshCookieOptions());
       res.status(201).json({ user, accessToken });
     } catch (err) {
@@ -40,6 +81,8 @@ export class AuthController {
     try {
       const { user, accessToken, rawRefreshToken } = await authService.login(req.body);
 
+      res.clearCookie('devflow_oauth_state', { path: '/' });
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
       res.cookie(getRefreshTokenCookieName(), rawRefreshToken, getRefreshCookieOptions());
       res.status(200).json({ user, accessToken });
     } catch (err) {
@@ -51,6 +94,8 @@ export class AuthController {
     try {
       const persona = req.body?.persona === 'CLIENT' ? 'CLIENT' : req.body?.persona === 'DEVELOPER' ? 'DEVELOPER' : undefined;
       const { user, accessToken } = await authService.createGuestSession(persona);
+      res.clearCookie('devflow_oauth_state', { path: '/' });
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
       res.status(200).json({ user, accessToken });
     } catch (err) {
       next(err);
@@ -78,14 +123,24 @@ export class AuthController {
     try {
       const cookieName = getRefreshTokenCookieName();
       const rawToken = req.cookies[cookieName];
+      const aiSessionKeyId = req.cookies?.[AI_SESSION_KEY_COOKIE] as string | undefined;
 
       await authService.logout(rawToken);
+      sessionGeminiKeyStore.clear(aiSessionKeyId);
 
+      res.clearCookie('devflow_oauth_state', { path: '/' });
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
       res.clearCookie(cookieName, {
         path: '/',
         httpOnly: true,
         secure: env.NODE_ENV === 'production' || env.REFRESH_COOKIE_SAME_SITE === 'none',
         sameSite: env.REFRESH_COOKIE_SAME_SITE,
+      });
+      res.clearCookie(AI_SESSION_KEY_COOKIE, {
+        path: '/api',
+        httpOnly: true,
+        secure: env.NODE_ENV === 'production' || env.REFRESH_COOKIE_SAME_SITE === 'none',
+        sameSite: 'lax',
       });
 
       res.status(200).json({ success: true, message: 'Logged out successfully' });
@@ -100,7 +155,7 @@ export class AuthController {
 
       res.status(200).json({
         success: true,
-        message: 'If an account matches that email address, a password reset link has been dispatched.',
+        message: 'Request processed. Email delivery is unavailable in this release.',
         ...(env.NODE_ENV !== 'production' && result.resetToken ? { devResetToken: result.resetToken } : {}),
       });
     } catch (err) {
@@ -180,6 +235,19 @@ export class AuthController {
         return;
       }
     } catch (err) {
+      const accept = req.headers.accept || '';
+      if (accept.includes('text/html')) {
+        const safeCode = err instanceof AppError ? err.code : 'oauth_failed';
+        if (!(err instanceof AppError)) {
+          const errObj = err && typeof err === 'object' ? (err as { name?: unknown; code?: unknown }) : {};
+          logger.error('GitHub OAuth callback failed', {
+            errorType: typeof errObj.name === 'string' ? errObj.name : 'UnknownError',
+            ...(typeof errObj.code === 'string' ? { code: errObj.code } : {}),
+          });
+        }
+        res.redirect(`${env.CLIENT_URL}/#/integrations?github_error=${encodeURIComponent(safeCode)}`);
+        return;
+      }
       next(err);
     }
   }
@@ -188,6 +256,8 @@ export class AuthController {
     try {
       const { user, accessToken, rawRefreshToken } = await authService.exchangeOAuthCode(req.body.code);
 
+      res.clearCookie('devflow_oauth_state', { path: '/' });
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
       res.cookie(getRefreshTokenCookieName(), rawRefreshToken, getRefreshCookieOptions());
       res.status(200).json({ user, accessToken });
     } catch (err) {
@@ -210,6 +280,8 @@ export class AuthController {
       const ticket = req.cookies.devflow_linking_challenge || (req.body.ticket as string);
       const { user, accessToken, rawRefreshToken } = await authService.verifyAccountLinkingPassword(ticket, req.body.password);
 
+      res.clearCookie('devflow_oauth_state', { path: '/' });
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
       res.clearCookie('devflow_linking_challenge', { path: '/' });
       res.cookie(getRefreshTokenCookieName(), rawRefreshToken, getRefreshCookieOptions());
       res.status(200).json({ user, accessToken });
@@ -233,6 +305,8 @@ export class AuthController {
       const ticket = req.cookies.devflow_linking_challenge || (req.body.ticket as string);
       const { user, accessToken, rawRefreshToken } = await authService.verifyAccountLinkingOtp(ticket, req.body.otp);
 
+      res.clearCookie('devflow_oauth_state', { path: '/' });
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
       res.clearCookie('devflow_linking_challenge', { path: '/' });
       res.cookie(getRefreshTokenCookieName(), rawRefreshToken, getRefreshCookieOptions());
       res.status(200).json({ user, accessToken });
@@ -336,12 +410,10 @@ export class AuthController {
 
       res.clearCookie('devflow_oauth_state', { path: '/' });
       res.redirect(`${clientBase}/#/oauth/callback?code=${encodeURIComponent(exchangeCode)}`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       res.clearCookie('devflow_oauth_state', { path: '/' });
-      const failUrl = await this.buildSocialFailureRedirect(
-        state,
-        err?.message || `${providerLabel} authentication failed`
-      );
+      const safeError = toSafeOAuthRedirectError(err, providerLabel);
+      const failUrl = await this.buildSocialFailureRedirect(state, safeError);
       res.redirect(failUrl);
     }
   }
@@ -380,6 +452,8 @@ export class AuthController {
         avatarUrl: req.body.avatarUrl,
       });
 
+      res.clearCookie('devflow_oauth_state', { path: '/' });
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
       res.cookie(getRefreshTokenCookieName(), rawRefreshToken, getRefreshCookieOptions());
       res.status(200).json({ user, accessToken });
     } catch (err) {

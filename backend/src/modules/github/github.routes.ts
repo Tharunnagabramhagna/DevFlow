@@ -11,6 +11,7 @@ import {
 } from './github-app-install.service';
 import { githubAppWebhookService } from './github-app-webhook.service';
 import { githubService } from './github.service';
+import { assertPersonalOwner, nonPersonalOrOwnerWhere } from '../projects/personalProject';
 
 export const githubRouter = Router();
 
@@ -20,7 +21,7 @@ async function buildEvidenceProjectScope(req: Request, user: VerifiedAccountUser
       ? req.query.projectId.trim()
       : undefined;
 
-  if (requestedProjectId && user.role !== Role.ADMIN) {
+  if (requestedProjectId) {
     const project = await prisma.project.findUnique({
       where: { id: requestedProjectId },
       include: { members: { where: { userId: user.id } } },
@@ -28,18 +29,27 @@ async function buildEvidenceProjectScope(req: Request, user: VerifiedAccountUser
     if (!project) {
       throw new NotFoundError(`Project with ID ${requestedProjectId} not found`);
     }
-    const hasAccess =
-      project.createdById === user.id ||
-      project.clientId === user.id ||
-      project.leadDeveloperId === user.id ||
-      project.members.length > 0;
-    if (!hasAccess) {
-      throw new ForbiddenError('Access denied. You do not have permission to view GitHub evidence for this project.');
+    assertPersonalOwner(project, user.id, 'Access denied. You do not have permission to view GitHub evidence for this project.');
+    if (user.role !== Role.ADMIN) {
+      const hasAccess =
+        project.createdById === user.id ||
+        project.clientId === user.id ||
+        project.leadDeveloperId === user.id ||
+        project.members.length > 0;
+      if (!hasAccess) {
+        throw new ForbiddenError('Access denied. You do not have permission to view GitHub evidence for this project.');
+      }
     }
   }
 
   if (user.role === Role.ADMIN) {
-    return requestedProjectId ? { project: { id: requestedProjectId, isArchived: false } } : undefined;
+    return {
+      project: {
+        ...(requestedProjectId ? { id: requestedProjectId } : {}),
+        isArchived: false,
+        ...nonPersonalOrOwnerWhere(user.id),
+      },
+    };
   }
 
   return {
@@ -76,7 +86,12 @@ githubRouter.post('/oauth/connect', authenticate, requireNonGuest, async (req: R
     }
 
     const returnPath = typeof req.body?.returnPath === 'string' ? req.body.returnPath : '/dashboard';
-    const { authorizeUrl, rawState } = await authService.initiateGitHubConnectOAuth(user.id, returnPath);
+    const scopeMode = req.body?.scopeMode === 'repo' ? 'repo' : 'identity';
+    const { authorizeUrl, rawState } = await authService.initiateGitHubConnectOAuth(
+      user.id,
+      returnPath,
+      scopeMode
+    );
 
     res.cookie('devflow_oauth_state', rawState, {
       httpOnly: true,
@@ -136,6 +151,26 @@ githubRouter.post('/projects/:projectId/connect', authenticate, requireNonGuest,
       throw new BadRequestError('Provide either repoFullName ("owner/repo") or both owner and repo.');
     }
     const result = await githubService.connectProjectRepo(projectId, user, { repoFullName, owner, repo });
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/github/projects/:projectId/connect-public — Bind a public GitHub repository using public metadata only (no ownership claim)
+githubRouter.post('/projects/:projectId/connect-public', authenticate, requireNonGuest, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const user = assertVerifiedUser(req);
+    const projectId = req.params.projectId;
+    const { repoFullName, owner, repo } = (req.body || {}) as {
+      repoFullName?: string;
+      owner?: string;
+      repo?: string;
+    };
+    if (!repoFullName && (!owner || !repo)) {
+      throw new BadRequestError('Provide either repoFullName ("owner/repo") or both owner and repo.');
+    }
+    const result = await githubService.connectPublicProjectRepo(projectId, user, { repoFullName, owner, repo });
     res.status(200).json(result);
   } catch (err) {
     next(err);
@@ -275,17 +310,24 @@ githubRouter.post('/app/install', authenticate, requireNonGuest, async (req: Req
   try {
     const user = assertVerifiedUser(req);
     const returnPath = typeof req.body?.returnPath === 'string' ? req.body.returnPath : '/dashboard';
-    const { installUrl, rawState } = await githubAppInstallService.initiateInstallation(user, returnPath);
+    const { installUrl, rawState, alreadyInstalled } = await githubAppInstallService.initiateInstallation(
+      user,
+      returnPath
+    );
 
-    res.cookie(GITHUB_APP_INSTALL_STATE_COOKIE, rawState, {
-      httpOnly: true,
-      secure: env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 10 * 60 * 1000,
-    });
+    if (rawState) {
+      res.cookie(GITHUB_APP_INSTALL_STATE_COOKIE, rawState, {
+        httpOnly: true,
+        secure: env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 10 * 60 * 1000,
+      });
+    } else {
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
+    }
 
-    res.status(200).json({ installUrl });
+    res.status(200).json({ installUrl, alreadyInstalled });
   } catch (err) {
     next(err);
   }
@@ -293,11 +335,25 @@ githubRouter.post('/app/install', authenticate, requireNonGuest, async (req: Req
 
 // GET /api/github/app/setup — GitHub App Setup URL callback verifying state, App ID, allowlist, ownership & reconciling repos
 githubRouter.get('/app/setup', async (req: Request, res: Response, next: NextFunction) => {
+  const accept = req.headers.accept || '';
+  const wantsHtml = accept.includes('text/html');
+  const state = typeof req.query.state === 'string' ? req.query.state : undefined;
+  const oauthError = typeof req.query.error === 'string' ? req.query.error : undefined;
+
   try {
     const rawCookieState = req.cookies?.[GITHUB_APP_INSTALL_STATE_COOKIE] as string | undefined;
     res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
 
-    const state = typeof req.query.state === 'string' ? req.query.state : undefined;
+    if (oauthError) {
+      const returnPath = await githubAppInstallService.peekReturnPath(state);
+      if (wantsHtml) {
+        const sep = returnPath.includes('?') ? '&' : '?';
+        res.redirect(`${env.CLIENT_URL}/#${returnPath}${sep}github_error=${encodeURIComponent(oauthError)}`);
+        return;
+      }
+      throw new BadRequestError(`GitHub App setup canceled: ${oauthError}`, undefined, oauthError.toUpperCase());
+    }
+
     const installationId =
       typeof req.query.installation_id === 'string' ? req.query.installation_id : undefined;
     const setupAction =
@@ -310,21 +366,36 @@ githubRouter.get('/app/setup', async (req: Request, res: Response, next: NextFun
       setupAction,
     });
 
-    const accept = req.headers.accept || '';
-    if (accept.includes('application/json') && !accept.includes('text/html')) {
+    if (accept.includes('application/json') && !wantsHtml) {
       res.status(200).json({
         connected: true,
         installation: result.installation,
         reconciledRepoCount: result.reconciledRepoCount,
+        autoLinkedProjectId: result.autoLinkedProjectId ?? null,
         returnPath: result.returnPath,
       });
       return;
     }
 
+    const sep = result.returnPath.includes('?') ? '&' : '?';
     res.redirect(
-      `${env.CLIENT_URL}/#${result.returnPath}?github_app=connected&installation_id=${result.installation.installationId}`
+      `${env.CLIENT_URL}/#${result.returnPath}${sep}github_app=connected&installation_id=${result.installation.installationId}`
     );
   } catch (err) {
+    if (wantsHtml) {
+      const returnPath = await githubAppInstallService.peekReturnPath(state);
+      const sep = returnPath.includes('?') ? '&' : '?';
+      const code =
+        err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+          ? (err as { code: string }).code
+          : 'github_app_setup_failed';
+      if (code === 'GITHUB_APP_INSTALL_PENDING_APPROVAL') {
+        res.redirect(`${env.CLIENT_URL}/#${returnPath}${sep}github_app=pending`);
+        return;
+      }
+      res.redirect(`${env.CLIENT_URL}/#${returnPath}${sep}github_error=${encodeURIComponent(code)}`);
+      return;
+    }
     next(err);
   }
 });
@@ -342,6 +413,17 @@ githubRouter.get('/app/repositories', authenticate, requireNonGuest, async (req:
       perPage,
       q,
     });
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/github/app/reconcile — Re-verify installation with GitHub and refresh authorized repository records
+githubRouter.post('/app/reconcile', authenticate, requireNonGuest, async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const user = assertVerifiedUser(req);
+    const result = await githubAppInstallService.reconcileUserInstallation(user);
     res.status(200).json(result);
   } catch (err) {
     next(err);

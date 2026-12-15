@@ -1,3 +1,4 @@
+import { assertPersonalOwner, isPersonalProject, nonPersonalOrOwnerWhere } from './personalProject';
 import { Prisma, Project, Role, ProjectMemberRole, ProjectStatus, InvitationStatus, ActivityAction, NotificationType } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { BadRequestError, NotFoundError, ForbiddenError, ConflictError } from '../../utils/errors';
@@ -12,6 +13,30 @@ import {
 } from './projects.schema';
 
 export class ProjectsService {
+  // Do not return repository caches, access tokens or evidence in workspace lists.
+  async deliveryIndex(userId: string, projectId?: string) {
+    const where: Prisma.ProjectWhereInput = {
+      isArchived: false, id: projectId,
+      OR: [{ createdById: userId }, { clientId: userId }, { leadDeveloperId: userId }, { members: { some: { userId } } }],
+    };
+    if (!projectId) return prisma.project.findMany({
+      where, orderBy: { createdAt: 'desc' },
+      select: { id: true, title: true, currency: true, _count: { select: { milestones: true, members: true } } },
+    });
+    const project = await prisma.project.findFirst({
+      where, select: {
+        id: true, title: true, clientId: true, createdById: true, currency: true, leadDeveloperId: true, budget: true,
+        members: { select: { user: { select: { id: true, name: true } }, role: true } },
+        milestones: { orderBy: [{ orderIndex: 'asc' }, { createdAt: 'asc' }],
+          select: { id: true, title: true, status: true, currency: true, paymentAmount: true,
+            revisions: { orderBy: { number: 'desc' }, take: 1, select: { number: true } } } },
+      },
+    });
+    if (!project) throw new NotFoundError('This project is unavailable.');
+    const { leadDeveloperId, budget, ...view } = project;
+    return { ...view, personal: isPersonalProject(project) };
+  }
+
   /**
    * Creates a new project and atomically adds the creator as an OWNER member.
    */
@@ -25,10 +50,17 @@ export class ProjectsService {
       throw new NotFoundError('Creator user not found');
     }
 
+    if (input.personal) {
+      if (creator.role !== Role.FREELANCER) throw new ForbiddenError('Only developers can create personal projects.');
+      if (input.budget !== undefined || input.githubRepoOwner !== undefined || input.githubRepoName !== undefined) {
+        throw new BadRequestError('Create a personal project without a budget. Link a repository through the GitHub App afterwards.');
+      }
+    }
+
     // Assign counterparty pointer based on creator's global role
     const isClient = creator.role === Role.CLIENT;
     const clientId = isClient ? creator.id : undefined;
-    const leadDeveloperId = !isClient ? creator.id : undefined;
+    const leadDeveloperId = !isClient && !input.personal ? creator.id : undefined;
 
     return await prisma.$transaction(async (tx) => {
       const project = await tx.project.create({
@@ -93,19 +125,20 @@ export class ProjectsService {
         : {}),
     };
 
-    // Non-admin users can only view projects they created or belong to as members
-    if (role !== Role.ADMIN) {
-      where.AND = [
-        {
-          OR: [
-            { createdById: userId },
-            { clientId: userId },
-            { leadDeveloperId: userId },
-            { members: { some: { userId } } },
-          ],
-        },
-      ];
-    }
+    // Non-admin users can only view projects they created or belong to as members;
+    // ADMIN can manage shared projects, while personal projects stay owner-only.
+    where.AND = [
+      role === Role.ADMIN
+        ? nonPersonalOrOwnerWhere(userId)
+        : {
+            OR: [
+              { createdById: userId },
+              { clientId: userId },
+              { leadDeveloperId: userId },
+              { members: { some: { userId } } },
+            ],
+          },
+    ];
 
     const orderBy: Prisma.ProjectOrderByWithRelationInput = {
       [query.sortBy]: query.sortOrder,
@@ -128,7 +161,7 @@ export class ProjectsService {
     ]);
 
     return {
-      items,
+      items: items.map(p => ({ ...p, personal: isPersonalProject(p) })),
       pagination: {
         page,
         limit,
@@ -168,6 +201,8 @@ export class ProjectsService {
       throw new NotFoundError(`Project with ID ${projectId} not found`);
     }
 
+    assertPersonalOwner(project, userId);
+
     // Access check: ADMIN or project creator or active member
     if (role !== Role.ADMIN) {
       const isMember = project.members.some((m) => m.userId === userId);
@@ -189,6 +224,13 @@ export class ProjectsService {
     const project = await prisma.project.findUnique({ where: { id: projectId } });
     if (!project) {
       throw new NotFoundError(`Project with ID ${projectId} not found`);
+    }
+
+    assertPersonalOwner(project, userId);
+
+    if (isPersonalProject(project) &&
+        (input.budget !== undefined || input.githubRepoOwner !== undefined || input.githubRepoName !== undefined)) {
+      throw new BadRequestError('Personal projects have no budget. Use the GitHub App to manage repository links.');
     }
 
     const updated = await prisma.$transaction(async (tx) => {
@@ -243,6 +285,8 @@ export class ProjectsService {
     if (!project) {
       throw new NotFoundError(`Project with ID ${projectId} not found`);
     }
+
+    assertPersonalOwner(project, userId);
 
     // If project has approved/paid milestones or payments, soft archive instead of hard delete
     if (project.milestones.length > 0) {
@@ -369,8 +413,10 @@ export class ProjectsService {
       }
     }
 
-    await prisma.projectMember.delete({
-      where: { id: member.id },
+    await prisma.$transaction(async tx => {
+      await tx.projectMember.delete({ where: { id: member.id } });
+      await tx.project.updateMany({ where: { id: projectId, leadDeveloperId: targetUserId }, data: { leadDeveloperId: null } });
+      await tx.project.updateMany({ where: { id: projectId, clientId: targetUserId }, data: { clientId: null } });
     });
 
     return { success: true };
@@ -387,6 +433,8 @@ export class ProjectsService {
     if (!project) {
       throw new NotFoundError(`Project with ID ${projectId} not found`);
     }
+
+    if (isPersonalProject(project)) throw new ForbiddenError('Personal projects are private to their owner.');
 
     const normalizedEmail = input.email.trim().toLowerCase();
 
@@ -444,7 +492,7 @@ export class ProjectsService {
             type: NotificationType.INVITATION_RECEIVED,
             title: 'Project Invitation Received',
             message: `You have been invited to join project "${project.title}" as ${input.role}`,
-            linkUrl: `/invitations?token=${rawToken}`,
+            linkUrl: '/delivery',
           },
           tx
         );

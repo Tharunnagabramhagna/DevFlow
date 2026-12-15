@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate, useOutletContext } from 'react-router-dom';
 import { cn } from '@/utils/cn';
 import { useAuth } from '@/contexts/AuthContext';
 import {
@@ -80,6 +80,16 @@ const breadcrumbMap: Record<string, { title: string; subtitle: string; section: 
     subtitle: 'Track submitted proposals, consent settings, and client hiring updates',
     section: 'Marketplace',
   },
+  '/ai-chat': {
+    title: 'AI Chat',
+    subtitle: 'Read-only Gemini assistant for milestones, delivery notes, and reviews',
+    section: 'Intelligence',
+  },
+  '/integrations': {
+    title: 'Service Integrations',
+    subtitle: 'Manage GitHub authorization, PayPal previews, and Gemini AI setup',
+    section: 'Configuration',
+  },
   '/settings': {
     title: 'Platform Settings',
     subtitle: 'Configure GitHub webhooks, PayPal sandbox credentials, and team roles',
@@ -102,9 +112,10 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenMobileMenu,
   onOpenCommandPalette,
 }) => {
+  const workspace = useOutletContext<{ openSearch: () => void } | null>();
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, isGuest, isClient } = useAuth();
+  const { user, isGuest, isClient, logout } = useAuth();
   const headerDisplayName = isGuest
     ? isClient
       ? 'Client Guest'
@@ -213,10 +224,10 @@ export const Header: React.FC<HeaderProps> = ({
 
           <div className="min-w-0">
             <div className="flex items-center gap-1.5 sm:gap-2">
-              <span className="hidden xs:inline text-[11px] font-sans font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider shrink-0">
+              <span className="hidden xl:inline text-[11px] font-sans font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider shrink-0">
                 {currentMeta.section}
               </span>
-              <span className="hidden xs:inline text-slate-300 dark:text-slate-600">/</span>
+              <span className="hidden xl:inline text-slate-300 dark:text-slate-600">/</span>
               <h1 className="font-heading text-sm sm:text-base font-bold text-slate-900 dark:text-white tracking-tight truncate">
                 {currentMeta.title}
               </h1>
@@ -231,21 +242,22 @@ export const Header: React.FC<HeaderProps> = ({
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* Quick Search / Command Palette Trigger */}
           <button
-            onClick={onOpenCommandPalette}
-            className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/60 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-blue-400/50 dark:hover:border-blue-400/40 hover:bg-white/80 dark:hover:bg-white/10 transition-all duration-150 text-xs w-48 sm:w-60 lg:w-72 shadow-xs cursor-pointer"
+            onClick={onOpenCommandPalette ?? workspace?.openSearch}
+            aria-label="Search workspace"
+            className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/60 dark:bg-white/5 border border-slate-200/70 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:border-blue-400/50 dark:hover:border-blue-400/40 hover:bg-white/80 dark:hover:bg-white/10 transition-all duration-150 text-xs justify-center max-md:!p-2 md:w-48 xl:w-60 shadow-xs cursor-pointer"
             title="Open Command Palette (Ctrl+K)"
           >
             <Search className="w-3.5 h-3.5 shrink-0" />
-            <span className="truncate flex-1 text-left">Search projects, invoices...</span>
-            <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-white/80 dark:bg-white/10 border border-slate-200 dark:border-white/10 text-[10px] font-mono shadow-xs text-slate-600 dark:text-slate-300">
+            <span className="hidden md:block truncate flex-1 text-left">Search workspace</span>
+            <kbd className="hidden md:inline px-1.5 py-0.5 rounded bg-white/80 dark:bg-white/10 border border-slate-200 dark:border-white/10 text-[10px] font-mono shadow-xs text-slate-600 dark:text-slate-300">
               ⌘K
             </kbd>
           </button>
 
-          {/* Sandbox Status Badge */}
-          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full backdrop-blur-md bg-blue-500/10 dark:bg-blue-500/20 border border-blue-500/30 text-[11px] font-semibold text-blue-700 dark:text-blue-300 shadow-xs whitespace-nowrap">
+          {/* Dispatch is disabled for this release. */}
+          <div className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full backdrop-blur-md bg-blue-500/10 dark:bg-blue-500/20 border border-blue-500/30 text-[11px] font-semibold text-blue-700 dark:text-blue-300 shadow-xs whitespace-nowrap">
             <span className="w-2 h-2 rounded-full bg-[#0070BA] animate-pulse" />
-            <span>PayPal Sandbox</span>
+            <span>{isGuest ? 'Demo data' : 'Invoice previews only'}</span>
           </div>
 
           {/* Notifications Button & Dropdown */}
@@ -265,7 +277,7 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
 
             {isNotificationsOpen && (
-              <div className="absolute right-0 mt-2 w-[calc(100vw-2rem)] sm:w-80 max-w-sm backdrop-blur-2xl bg-white/90 dark:bg-[#0E172A]/90 text-slate-900 dark:text-white rounded-2xl shadow-2xl border border-white/60 dark:border-white/15 py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
+              <div className="absolute -right-28 sm:right-0 mt-2 w-[calc(100vw-2rem)] sm:w-80 max-w-sm backdrop-blur-2xl bg-white/90 dark:bg-[#0E172A]/90 text-slate-900 dark:text-white rounded-2xl shadow-2xl border border-white/60 dark:border-white/15 py-2 z-50 animate-in fade-in zoom-in-95 duration-150">
                 <div className="px-4 py-2.5 border-b border-slate-200/70 dark:border-white/10 flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-slate-900 dark:text-white">Activity & Notifications</span>
@@ -406,7 +418,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {headerInitials}
               </div>
               <div className="hidden lg:flex flex-col text-left">
-                <span className="text-xs font-semibold text-[#25263A] leading-tight">{headerDisplayName}</span>
+                <span className="text-xs font-semibold text-slate-900 dark:text-white leading-tight max-w-28 truncate">{headerDisplayName}</span>
                 <span className="text-[10px] text-[#777B91]">{headerRoleLabel}</span>
               </div>
               <ChevronDown className="w-3.5 h-3.5 text-[#9D9EAF]" />
@@ -428,33 +440,37 @@ export const Header: React.FC<HeaderProps> = ({
                 <div className="py-1">
                   <a
                     href="#/settings"
-                    className="flex items-center gap-2 px-3.5 py-2 text-xs text-[#25263A] hover:bg-[#F1F3FA]"
+                    className="flex items-center gap-2 px-3.5 py-2 text-xs text-[#25263A] dark:text-slate-200 hover:bg-[#F1F3FA] dark:hover:bg-white/10"
                     onClick={() => setIsProfileOpen(false)}
                   >
-                    <User className="w-3.5 h-3.5 text-[#777B91]" />
+                    <User className="w-3.5 h-3.5 text-[#777B91] dark:text-slate-400" />
                     <span>Profile & API Keys</span>
                   </a>
                   <a
                     href="https://developer.paypal.com/dashboard/"
                     target="_blank"
                     rel="noreferrer"
-                    className="flex items-center justify-between px-3.5 py-2 text-xs text-[#25263A] hover:bg-[#F1F3FA]"
+                    className="flex items-center justify-between px-3.5 py-2 text-xs text-[#25263A] dark:text-slate-200 hover:bg-[#F1F3FA] dark:hover:bg-white/10"
                   >
                     <div className="flex items-center gap-2">
-                      <Shield className="w-3.5 h-3.5 text-[#777B91]" />
+                      <Shield className="w-3.5 h-3.5 text-[#777B91] dark:text-slate-400" />
                       <span>PayPal Sandbox Portal</span>
                     </div>
-                    <ExternalLink className="w-3 h-3 text-[#9D9EAF]" />
+                    <ExternalLink className="w-3 h-3 text-[#9D9EAF] dark:text-slate-400" />
                   </a>
                 </div>
 
-                <div className="border-t border-[#E9EAF2] pt-1">
+                <div className="border-t border-[#E9EAF2] dark:border-white/10 pt-1">
                   <button
-                    onClick={() => setIsProfileOpen(false)}
-                    className="w-full flex items-center gap-2 px-3.5 py-2 text-xs text-[#C2410C] hover:bg-[#FFF7ED] text-left"
+                    type="button"
+                    onClick={() => {
+                      setIsProfileOpen(false);
+                      void logout().finally(() => navigate('/login', { replace: true }));
+                    }}
+                    className="w-full flex items-center gap-2 px-3.5 py-2 text-xs text-[#C2410C] dark:text-amber-400 hover:bg-[#FFF7ED] dark:hover:bg-amber-950/40 text-left"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>Disconnect Session</span>
+                    <span>{isGuest ? 'Exit Guest Session' : 'Sign Out'}</span>
                   </button>
                 </div>
               </div>

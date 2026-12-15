@@ -1,10 +1,13 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { ProjectMemberRole, PaymentStatus, MilestoneStatus, Role } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { env } from '../../config/env';
 import { authenticate, requireNonGuest, requireRole, assertVerifiedUser } from '../../middleware/auth';
+import { validateTrustedOrigin } from '../../middleware/csrf';
 import { requireProjectRole, requirePaymentRole } from '../../middleware/projectAuth';
 import { validateBody, validateQuery } from '../../middleware/validate';
+import { paypalService } from '../../services/paypal.service';
 import { ForbiddenError } from '../../utils/errors';
 import { paymentsController } from './payments.controller';
 import { computeFinancialSummary, parseTelemetryRange } from './financialSummary.service';
@@ -49,13 +52,48 @@ paymentsRouter.get('/summary', authenticate, async (req, res, next) => {
     const summary = await computeFinancialSummary(projectScope, range);
     res.status(200).json({
       ...summary,
-      paypalConfigured: Boolean(env.PAYPAL_CLIENT_ID && env.PAYPAL_CLIENT_SECRET),
+      paypalConfigured: paypalService.isConfigured(),
       paypalMode: env.PAYPAL_BASE_URL.includes('sandbox') ? 'sandbox' : 'live',
     });
   } catch (err) {
     next(err);
   }
 });
+
+const paypalSandboxTestLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 5,
+  keyGenerator: (req) => req.user?.id || req.ip || 'anonymous',
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: {
+      code: 'PAYPAL_TEST_RATE_LIMITED',
+      message: 'Too many PayPal Sandbox test requests. Wait a minute before retrying.',
+    },
+  },
+});
+
+// Admin-only explicit Sandbox OAuth verification (never creates/sends invoices or moves money)
+paymentsRouter.post(
+  '/paypal/test-sandbox',
+  authenticate,
+  requireNonGuest,
+  requireRole([Role.ADMIN]),
+  validateTrustedOrigin,
+  paypalSandboxTestLimiter,
+  async (_req, res, next) => {
+    try {
+      const setup = await paypalService.verifySandboxConnection();
+      res.set('Cache-Control', 'private, no-store').status(200).json({
+        ...setup,
+        mode: 'sandbox',
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
 
 // Create and dispatch an invoice for a completed milestone
 paymentsRouter.post(

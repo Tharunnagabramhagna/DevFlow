@@ -1,3 +1,4 @@
+import { assertPersonalOwner, isPersonalProject } from '../projects/personalProject';
 import crypto from 'crypto';
 import { ActivityAction, EvidenceType, Prisma, ProjectMemberRole, Role } from '@prisma/client';
 import { prisma } from '../../config/database';
@@ -6,12 +7,14 @@ import { decryptSecret } from '../../utils/crypto';
 import {
   AppError,
   BadRequestError,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   UnauthorizedError,
 } from '../../utils/errors';
 import { VerifiedAccountUser } from '../../middleware/auth';
 import logger from '../../utils/logger';
+import { hasGitHubRepoScope } from '../auth/auth.service';
 
 export interface GitHubAppInstallationInfo {
   id: string;
@@ -116,13 +119,40 @@ export interface GitHubRepoCachedData {
 
 const VALID_GITHUB_SEGMENT = /^[A-Za-z0-9_.-]{1,100}$/;
 
-function githubHeaders(token: string): Record<string, string> {
+function githubHeaders(token?: string): Record<string, string> {
   return {
-    Authorization: `Bearer ${token}`,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
     'User-Agent': 'DevFlow-Backend',
   };
+}
+
+const MAX_GITHUB_REDIRECT_HOPS = 3;
+
+function assertSafeGitHubApiUrl(url: string, publicLookupOnly = false): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new BadRequestError('Refusing unsafe GitHub API destination.');
+  }
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.hostname !== 'api.github.com' ||
+    parsed.port !== '' ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
+    throw new BadRequestError('Refusing unsafe external GitHub API destination.');
+  }
+  if (parsed.pathname.split('/').some((seg) => seg === '.' || seg === '..')) {
+    throw new BadRequestError('Refusing unsafe GitHub API path.');
+  }
+  if (publicLookupOnly && !parsed.pathname.startsWith('/repos/')) {
+    throw new BadRequestError('Public repository lookups are limited to GitHub repository endpoints.');
+  }
+  return parsed.toString();
 }
 
 function parseRepoTarget(input: { repoFullName?: string; owner?: string; repo?: string }): {
@@ -133,9 +163,12 @@ function parseRepoTarget(input: { repoFullName?: string; owner?: string; repo?: 
   let repo = input.repo?.trim() || '';
 
   if (input.repoFullName && input.repoFullName.trim()) {
-    const trimmed = input.repoFullName
-      .trim()
-      .replace(/^https?:\/\/github\.com\//i, '')
+    const raw = input.repoFullName.trim();
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && !/^https:\/\/github\.com\//i.test(raw)) {
+      throw new BadRequestError('Repository links must use "owner/repo" or an https://github.com/ URL.');
+    }
+    const trimmed = raw
+      .replace(/^https:\/\/github\.com\//i, '')
       .replace(/\.git$/i, '')
       .replace(/^\/+|\/+$/g, '');
     const parts = trimmed.split('/');
@@ -146,7 +179,16 @@ function parseRepoTarget(input: { repoFullName?: string; owner?: string; repo?: 
     repo = parts[1];
   }
 
-  if (!VALID_GITHUB_SEGMENT.test(owner) || !VALID_GITHUB_SEGMENT.test(repo)) {
+  if (
+    !VALID_GITHUB_SEGMENT.test(owner) ||
+    !VALID_GITHUB_SEGMENT.test(repo) ||
+    owner === '.' ||
+    owner === '..' ||
+    repo === '.' ||
+    repo === '..' ||
+    owner.includes('..') ||
+    repo.includes('..')
+  ) {
     throw new BadRequestError('Invalid GitHub repository owner or repository name.');
   }
 
@@ -156,28 +198,62 @@ function parseRepoTarget(input: { repoFullName?: string; owner?: string; repo?: 
 export class GitHubService {
   private async fetchGitHubJson<T>(
     url: string,
-    token: string
+    token?: string
   ): Promise<{ ok: boolean; status: number; data: T | null; scopes: string[]; rateLimited: boolean }> {
-    const response = await fetch(url, {
-      headers: githubHeaders(token),
-      signal: AbortSignal.timeout(10000),
-    });
+    let currentUrl = assertSafeGitHubApiUrl(url, !token);
 
-    const rawScopes = response.headers.get('x-oauth-scopes') || '';
-    const scopes = rawScopes
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    for (let hop = 0; hop <= MAX_GITHUB_REDIRECT_HOPS; hop++) {
+      let response: Response;
+      try {
+        response = await fetch(currentUrl, {
+          headers: githubHeaders(token),
+          redirect: 'manual',
+          signal: AbortSignal.timeout(10000),
+        });
+      } catch {
+        return { ok: false, status: 503, data: null, scopes: [], rateLimited: false };
+      }
 
-    const remaining = response.headers.get('x-ratelimit-remaining');
-    const rateLimited = response.status === 403 && remaining === '0';
+      if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+        if (hop === MAX_GITHUB_REDIRECT_HOPS) {
+          throw new BadRequestError('GitHub API redirect limit exceeded.');
+        }
+        const location = response.headers.get('location');
+        if (!location) {
+          throw new BadRequestError('Refusing GitHub API redirect without a valid destination.');
+        }
+        let resolvedLocation: string;
+        try {
+          resolvedLocation = new URL(location, currentUrl).toString();
+        } catch {
+          throw new BadRequestError('Refusing malformed GitHub API redirect destination.');
+        }
+        currentUrl = assertSafeGitHubApiUrl(resolvedLocation, !token);
+        continue;
+      }
 
-    if (!response.ok) {
-      return { ok: false, status: response.status, data: null, scopes, rateLimited };
+      if (response.url) {
+        assertSafeGitHubApiUrl(response.url, !token);
+      }
+
+      const rawScopes = response.headers.get('x-oauth-scopes') || '';
+      const scopes = rawScopes
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const remaining = response.headers.get('x-ratelimit-remaining');
+      const rateLimited = (response.status === 403 && remaining === '0') || response.status === 429;
+
+      if (!response.ok) {
+        return { ok: false, status: response.status, data: null, scopes, rateLimited };
+      }
+
+      const data = (await response.json()) as T;
+      return { ok: true, status: response.status, data, scopes, rateLimited };
     }
 
-    const data = (await response.json()) as T;
-    return { ok: true, status: response.status, data, scopes, rateLimited };
+    throw new BadRequestError('GitHub API redirect limit exceeded.');
   }
 
   private async getUserDecryptedToken(userId: string): Promise<{
@@ -187,10 +263,34 @@ export class GitHubService {
   }> {
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { id: true, githubId: true, githubAccessToken: true, githubUsername: true },
+      select: {
+        id: true,
+        githubId: true,
+        githubAccessToken: true,
+        githubUsername: true,
+        githubScopes: true,
+        githubConnectedAt: true,
+      },
     });
 
-    if (!user?.githubId || !user?.githubAccessToken) {
+    const scopes = (user as { githubScopes?: string | null } | null)?.githubScopes;
+    if (scopes === 'REVOKED') {
+      throw new UnauthorizedError(
+        'GitHub authorization expired or was revoked. Please reconnect GitHub.',
+        undefined,
+        'GITHUB_REAUTH_REQUIRED'
+      );
+    }
+
+    if (user?.githubId && !user?.githubAccessToken && user?.githubConnectedAt && !hasGitHubRepoScope(scopes)) {
+      throw new ForbiddenError(
+        'Your GitHub identity is authorized with read-only user scope. Install the GitHub App for selected-repository access, or explicitly grant OAuth repository scope to use legacy OAuth repo endpoints.',
+        undefined,
+        'GITHUB_REPO_SCOPE_REQUIRED'
+      );
+    }
+
+    if (!user?.githubId || !user?.githubAccessToken || !hasGitHubRepoScope(scopes)) {
       throw new BadRequestError(
         'GitHub account is not connected. Connect your GitHub account first.',
         undefined,
@@ -222,6 +322,7 @@ export class GitHubService {
           githubId: true,
           githubAccessToken: true,
           githubUsername: true,
+          githubScopes: true,
           githubConnectedAt: true,
           avatarUrl: true,
         },
@@ -250,24 +351,57 @@ export class GitHubService {
         }
       : null;
 
-    if (!user?.githubId || !user?.githubAccessToken) {
+    const storedScopes = (user as { githubScopes?: string | null } | null)?.githubScopes;
+    const hasRepoAuth = Boolean(
+      user?.githubId && user?.githubAccessToken && hasGitHubRepoScope(storedScopes)
+    );
+
+    if (!hasRepoAuth) {
+      const revoked = storedScopes === 'REVOKED';
+      const identityLinked = Boolean(user?.githubId && user?.githubConnectedAt && !revoked);
+      const identityScopes = storedScopes
+        ? storedScopes.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)
+        : [];
       if (appInstalled && activeAppInstallation) {
         return {
           oauthConfigured,
           webhookConfigured,
           connected: true,
-          reauthRequired: false,
+          reauthRequired: revoked,
           username: user?.githubUsername || activeAppInstallation.accountLogin,
           githubId: user?.githubId || activeAppInstallation.accountId.toString(),
           avatarUrl: user?.avatarUrl || null,
-          connectedAt: activeAppInstallation.createdAt.toISOString(),
-          scopes: ['read:user', 'repo'],
+          connectedAt: user?.githubConnectedAt?.toISOString() ?? activeAppInstallation.createdAt.toISOString(),
+          scopes: identityLinked ? identityScopes : ['read:user', 'repo'],
           hasRepoScope: true,
           githubApiReachable: true,
           appInstalled: true,
           appInstallation,
           authorizedRepoCount,
-          message: 'GitHub App installed with authorized repository access.',
+          message: revoked
+            ? 'Personal GitHub authorization expired or was revoked; GitHub App installation remains active.'
+            : 'GitHub App installed with authorized repository access.',
+        };
+      }
+
+      if (identityLinked && user) {
+        return {
+          oauthConfigured,
+          webhookConfigured,
+          connected: true,
+          reauthRequired: false,
+          username: user.githubUsername ?? null,
+          githubId: user.githubId ?? null,
+          avatarUrl: user.avatarUrl ?? null,
+          connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+          scopes: identityScopes.length ? identityScopes : ['read:user', 'user:email'],
+          hasRepoScope: false,
+          githubApiReachable: true,
+          appInstalled: false,
+          appInstallation: null,
+          authorizedRepoCount: 0,
+          message:
+            'GitHub identity authorized with read-only user scope (no broad OAuth repository access granted).',
         };
       }
 
@@ -275,7 +409,7 @@ export class GitHubService {
         oauthConfigured,
         webhookConfigured,
         connected: false,
-        reauthRequired: false,
+        reauthRequired: revoked,
         username: user?.githubUsername ?? null,
         githubId: user?.githubId ?? null,
         avatarUrl: null,
@@ -286,25 +420,28 @@ export class GitHubService {
         appInstalled: false,
         appInstallation: null,
         authorizedRepoCount: 0,
-        message: oauthConfigured
-          ? 'No GitHub account is connected yet.'
-          : 'GitHub OAuth is not configured on this server (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET missing).',
+        message: revoked
+          ? 'GitHub authorization expired or was revoked. Reconnect GitHub to continue.'
+          : oauthConfigured
+            ? 'No GitHub account is connected yet.'
+            : 'GitHub OAuth is not configured on this server (GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET missing).',
       };
     }
 
+    const verifiedUser = user!;
     let token: string;
     try {
-      token = decryptSecret(user.githubAccessToken);
+      token = decryptSecret(verifiedUser.githubAccessToken!);
     } catch {
       return {
         oauthConfigured,
         webhookConfigured,
         connected: false,
         reauthRequired: true,
-        username: user.githubUsername ?? null,
-        githubId: user.githubId,
+        username: verifiedUser.githubUsername ?? null,
+        githubId: verifiedUser.githubId,
         avatarUrl: null,
-        connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+        connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
         scopes: [],
         hasRepoScope: false,
         githubApiReachable: true,
@@ -328,10 +465,10 @@ export class GitHubService {
           webhookConfigured,
           connected: false,
           reauthRequired: true,
-          username: user.githubUsername ?? null,
-          githubId: user.githubId,
+          username: verifiedUser.githubUsername ?? null,
+          githubId: verifiedUser.githubId,
           avatarUrl: null,
-          connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+          connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
           scopes: [],
           hasRepoScope: false,
           githubApiReachable: true,
@@ -348,10 +485,10 @@ export class GitHubService {
           webhookConfigured,
           connected: true,
           reauthRequired: false,
-          username: user.githubUsername ?? null,
-          githubId: user.githubId,
-          avatarUrl: user.avatarUrl ?? null,
-          connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+          username: verifiedUser.githubUsername ?? null,
+          githubId: verifiedUser.githubId,
+          avatarUrl: verifiedUser.avatarUrl ?? null,
+          connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
           scopes: result.scopes,
           hasRepoScope: result.scopes.includes('repo') || result.scopes.includes('public_repo'),
           githubApiReachable: false,
@@ -365,9 +502,9 @@ export class GitHubService {
       }
 
       const liveLogin = result.data.login;
-      if (liveLogin && liveLogin !== user.githubUsername) {
+      if (liveLogin && liveLogin !== verifiedUser.githubUsername) {
         await prisma.user.update({
-          where: { id: user.id },
+          where: { id: verifiedUser.id },
           data: { githubUsername: liveLogin },
         });
       }
@@ -380,10 +517,10 @@ export class GitHubService {
         webhookConfigured,
         connected: true,
         reauthRequired: false,
-        username: liveLogin || user.githubUsername || null,
-        githubId: user.githubId,
-        avatarUrl: result.data.avatar_url || user.avatarUrl || null,
-        connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+        username: liveLogin || verifiedUser.githubUsername || null,
+        githubId: verifiedUser.githubId,
+        avatarUrl: result.data.avatar_url || verifiedUser.avatarUrl || null,
+        connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
         scopes: result.scopes,
         hasRepoScope,
         githubApiReachable: true,
@@ -407,10 +544,10 @@ export class GitHubService {
         webhookConfigured,
         connected: true,
         reauthRequired: false,
-        username: user.githubUsername ?? null,
-        githubId: user.githubId,
-        avatarUrl: user.avatarUrl ?? null,
-        connectedAt: user.githubConnectedAt?.toISOString() ?? null,
+        username: verifiedUser.githubUsername ?? null,
+        githubId: verifiedUser.githubId,
+        avatarUrl: verifiedUser.avatarUrl ?? null,
+        connectedAt: verifiedUser.githubConnectedAt?.toISOString() ?? null,
         scopes: [],
         hasRepoScope: false,
         githubApiReachable: false,
@@ -436,6 +573,7 @@ export class GitHubService {
       data: {
         githubAccessToken: null,
         githubUsername: null,
+        githubScopes: null,
         githubConnectedAt: null,
         // Keep githubId when user has no passwordHash so GitHub sign-in recovery still works
         ...(user.passwordHash ? { githubId: null } : {}),
@@ -472,6 +610,14 @@ export class GitHubService {
     >(url, token);
 
     if (res.status === 401) {
+      if (typeof prisma.user?.update === 'function') {
+        await prisma.user
+          .update({
+            where: { id: userId },
+            data: { githubAccessToken: null, githubScopes: 'REVOKED' },
+          })
+          .catch(() => {});
+      }
       throw new UnauthorizedError(
         'GitHub authorization expired or was revoked. Please reconnect GitHub.',
         undefined,
@@ -533,6 +679,8 @@ export class GitHubService {
       throw new NotFoundError(`Project with ID ${projectId} not found`);
     }
 
+    assertPersonalOwner(project, user.id);
+
     if (user.role === Role.ADMIN) {
       return project;
     }
@@ -574,13 +722,18 @@ export class GitHubService {
     );
 
     const users = await prisma.user.findMany({
-      where: { id: { in: candidateIds } },
-      select: { id: true, githubAccessToken: true },
+      where: {
+        id: { in: candidateIds },
+        githubAccessToken: { not: null },
+      },
+      select: { id: true, githubAccessToken: true, githubScopes: true },
     });
 
     for (const candidateId of candidateIds) {
-      const record = users.find((u) => u.id === candidateId);
-      if (record?.githubAccessToken) {
+      const record = users.find((u) => u.id === candidateId) as
+        | { id: string; githubAccessToken: string | null; githubScopes?: string | null }
+        | undefined;
+      if (record?.githubAccessToken && hasGitHubRepoScope(record.githubScopes)) {
         try {
           return decryptSecret(record.githubAccessToken);
         } catch {
@@ -596,12 +749,227 @@ export class GitHubService {
     );
   }
 
+  async connectPublicProjectRepo(
+    projectId: string,
+    user: VerifiedAccountUser,
+    input: { repoFullName?: string; owner?: string; repo?: string }
+  ) {
+    if (user.role === Role.CLIENT) {
+      throw new ForbiddenError('Only Developer or Admin accounts can link repositories.');
+    }
+    const existingProject = await this.assertProjectAccess(projectId, user, true);
+    if (
+      existingProject.githubRepoOwner &&
+      existingProject.githubRepoName &&
+      (existingProject.githubInstallationRecordId || existingProject.githubVisibility === 'private')
+    ) {
+      throw new ConflictError(
+        `This project is already linked to a private or GitHub App-authorized repository (${existingProject.githubRepoOwner}/${existingProject.githubRepoName}). Manage or disconnect that link instead of replacing it with a public metadata link.`,
+        undefined,
+        'GITHUB_EXISTING_PRIVATE_OR_APP_LINK'
+      );
+    }
+
+    const { owner, repo } = parseRepoTarget(input);
+    const baseRepoUrl = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+    const repoCheck = await this.fetchGitHubJson<{
+      id: number;
+      name: string;
+      full_name: string;
+      private: boolean;
+      default_branch: string;
+      html_url: string;
+      description: string | null;
+      language: string | null;
+      open_issues_count: number;
+      pushed_at: string | null;
+      owner: { login: string };
+    }>(baseRepoUrl);
+
+    if (repoCheck.rateLimited) {
+      throw new AppError(
+        429,
+        'GITHUB_RATE_LIMITED',
+        'GitHub API rate limit reached while verifying public metadata. No repository link was changed.'
+      );
+    }
+
+    if (repoCheck.status >= 500) {
+      throw new AppError(
+        503,
+        'GITHUB_API_UNAVAILABLE',
+        'GitHub is temporarily unavailable. Public repository metadata could not be verified.'
+      );
+    }
+
+    if (repoCheck.status === 404) {
+      throw new NotFoundError(
+        `Repository "${owner}/${repo}" was not found or is not publicly accessible. If it is private, separate repository authorization is required.`,
+        undefined,
+        'GITHUB_PUBLIC_REPO_NOT_FOUND'
+      );
+    }
+
+    if (repoCheck.status === 403 || repoCheck.status === 401 || !repoCheck.ok || !repoCheck.data || repoCheck.data.private) {
+      throw new ForbiddenError(
+        `Repository "${owner}/${repo}" is private and requires separate repository authorization.`,
+        undefined,
+        'GITHUB_PRIVATE_REPO_REQUIRES_AUTH'
+      );
+    }
+
+    const verifiedOwner = encodeURIComponent(repoCheck.data.owner.login);
+    const verifiedRepo = encodeURIComponent(repoCheck.data.name);
+    const verifiedBaseUrl = `https://api.github.com/repos/${verifiedOwner}/${verifiedRepo}`;
+    const [commitsRes, pullsRes, issuesRes] = await Promise.all([
+      this.fetchGitHubJson<
+        Array<{
+          sha: string;
+          html_url: string;
+          commit: { message: string; author: { name: string; date: string } | null };
+          author: { login: string; avatar_url: string } | null;
+        }>
+      >(`${verifiedBaseUrl}/commits?per_page=10`),
+      this.fetchGitHubJson<
+        Array<{
+          id: number;
+          number: number;
+          title: string;
+          state: 'open' | 'closed';
+          html_url: string;
+          created_at: string;
+          updated_at: string;
+          merged_at: string | null;
+          user: { login: string; avatar_url: string } | null;
+          head: { ref: string } | null;
+          base: { ref: string } | null;
+        }>
+      >(`${verifiedBaseUrl}/pulls?state=all&sort=updated&direction=desc&per_page=10`),
+      this.fetchGitHubJson<
+        Array<{
+          id: number;
+          number: number;
+          title: string;
+          state: 'open' | 'closed';
+          html_url: string;
+          created_at: string;
+          updated_at: string;
+          pull_request?: unknown;
+          user: { login: string } | null;
+        }>
+      >(`${verifiedBaseUrl}/issues?state=all&sort=updated&direction=desc&per_page=15`),
+    ]);
+
+    if (commitsRes.rateLimited || pullsRes.rateLimited || issuesRes.rateLimited) {
+      throw new AppError(
+        429,
+        'GITHUB_RATE_LIMITED',
+        'GitHub API rate limit reached while fetching public repository activity. No repository link was changed.'
+      );
+    }
+
+    const rawCommits = commitsRes.ok && commitsRes.data ? commitsRes.data : [];
+    const latestCommit = rawCommits[0];
+    const commits: GitHubCommitItem[] = rawCommits.map((c) => ({
+      sha: c.sha,
+      shortSha: c.sha.slice(0, 7),
+      message: c.commit?.message?.split('\n')[0] || 'Commit',
+      author: c.commit?.author?.name || c.author?.login || 'GitHub User',
+      authorLogin: c.author?.login || null,
+      authorAvatar: c.author?.avatar_url || null,
+      date: c.commit?.author?.date || new Date().toISOString(),
+      url: c.html_url,
+    }));
+    const pullRequests: GitHubPullRequestItem[] = (pullsRes.ok && pullsRes.data ? pullsRes.data : []).map((pr) => ({
+      id: pr.id,
+      number: pr.number,
+      title: pr.title,
+      state: pr.merged_at ? 'merged' : pr.state,
+      author: pr.user?.login || 'GitHub User',
+      authorAvatar: pr.user?.avatar_url || null,
+      url: pr.html_url,
+      createdAt: pr.created_at,
+      updatedAt: pr.updated_at,
+      mergedAt: pr.merged_at,
+      headBranch: pr.head?.ref || null,
+      baseBranch: pr.base?.ref || null,
+    }));
+    const issues: GitHubIssueItem[] = (issuesRes.ok && issuesRes.data ? issuesRes.data : [])
+      .filter((i) => !i.pull_request)
+      .slice(0, 10)
+      .map((issue) => ({
+        id: issue.id,
+        number: issue.number,
+        title: issue.title,
+        state: issue.state,
+        author: issue.user?.login || 'GitHub User',
+        url: issue.html_url,
+        createdAt: issue.created_at,
+        updatedAt: issue.updated_at,
+      }));
+    const cachedData: GitHubRepoCachedData = {
+      repoUrl: repoCheck.data.html_url,
+      description: repoCheck.data.description,
+      language: repoCheck.data.language,
+      openIssuesCount: repoCheck.data.open_issues_count,
+      pushedAt: repoCheck.data.pushed_at,
+      commits,
+      pullRequests,
+      issues,
+      latestCommitFiles: [],
+    };
+    const syncedAt = new Date();
+    const updated = await prisma.project.update({
+      where: { id: projectId },
+      data: {
+        githubRepoOwner: repoCheck.data.owner.login,
+        githubRepoName: repoCheck.data.name,
+        githubDefaultBranch: repoCheck.data.default_branch,
+        githubVisibility: 'public',
+        githubInstallationRecordId: null,
+        githubSyncedAt: syncedAt,
+        githubSyncStatus: 'SYNCED',
+        githubSyncError: null,
+        githubLastCommitSha: latestCommit?.sha ?? null,
+        githubLastCommitMessage: latestCommit?.commit?.message?.split('\n')[0] ?? null,
+        githubLastCommitAt: latestCommit?.commit?.author?.date
+          ? new Date(latestCommit.commit.author.date)
+          : null,
+        githubCachedData: cachedData as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    await prisma.activityLog.create({
+      data: {
+        projectId,
+        userId: user.id,
+        action: ActivityAction.GITHUB_REPO_CONNECTED,
+        entityType: 'PROJECT',
+        entityId: projectId,
+        details: {
+          repoFullName: repoCheck.data.full_name,
+          visibility: 'public',
+          defaultBranch: repoCheck.data.default_branch,
+          authMethod: 'PUBLIC_METADATA',
+          ownershipVerified: false,
+        },
+      },
+    });
+
+    return {
+      ...this.formatProjectActivityResponse(updated),
+      authMethod: 'PUBLIC_METADATA' as const,
+      ownershipVerified: false,
+    };
+  }
+
   async connectProjectRepo(
     projectId: string,
     user: VerifiedAccountUser,
     input: { repoFullName?: string; owner?: string; repo?: string }
   ) {
-    await this.assertProjectAccess(projectId, user, true);
+    const project = await this.assertProjectAccess(projectId, user, true);
+    if (isPersonalProject(project)) throw new ForbiddenError('Use the GitHub App to link a personal project.');
     const { owner, repo } = parseRepoTarget(input);
     const { token } = await this.getUserDecryptedToken(user.id);
 
@@ -687,16 +1055,20 @@ export class GitHubService {
       return this.formatProjectActivityResponse(project);
     }
 
-    let token: string;
+    let token: string | undefined;
     try {
       token = await this.resolveSyncTokenForProject(user.id, project);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'GitHub connection missing';
-      await prisma.project.update({
-        where: { id: project.id },
-        data: { githubSyncStatus: 'NOT_CONNECTED', githubSyncError: msg },
-      });
-      throw err;
+      if (!project.githubInstallationRecordId && project.githubVisibility === 'public') {
+        token = undefined;
+      } else {
+        const msg = err instanceof Error ? err.message : 'GitHub connection missing';
+        await prisma.project.update({
+          where: { id: project.id },
+          data: { githubSyncStatus: 'NOT_CONNECTED', githubSyncError: msg },
+        });
+        throw err;
+      }
     }
 
     const owner = encodeURIComponent(project.githubRepoOwner);
@@ -774,12 +1146,37 @@ export class GitHubService {
       }
 
       if (!repoRes.ok || !repoRes.data) {
+        if (!token && repoRes.status === 404) {
+          const msg = `Repository "${project.githubRepoOwner}/${project.githubRepoName}" was not found or is not publicly accessible.`;
+          await prisma.project.update({
+            where: { id: project.id },
+            data: { githubSyncStatus: 'FAILED', githubSyncError: msg },
+          });
+          throw new NotFoundError(msg, undefined, 'GITHUB_PUBLIC_REPO_NOT_FOUND');
+        }
+        if (!token && (repoRes.status === 403 || repoRes.status === 401)) {
+          const msg = `Repository "${project.githubRepoOwner}/${project.githubRepoName}" requires separate private authorization.`;
+          await prisma.project.update({
+            where: { id: project.id },
+            data: { githubSyncStatus: 'FAILED', githubSyncError: msg },
+          });
+          throw new ForbiddenError(msg, undefined, 'GITHUB_PRIVATE_REPO_REQUIRES_AUTH');
+        }
         const msg = `GitHub repository ${project.githubRepoOwner}/${project.githubRepoName} returned status ${repoRes.status}.`;
         await prisma.project.update({
           where: { id: project.id },
           data: { githubSyncStatus: 'FAILED', githubSyncError: msg },
         });
         throw new AppError(502, 'GITHUB_SYNC_FAILED', msg);
+      }
+
+      if (!token && repoRes.data.private) {
+        const msg = `Repository "${project.githubRepoOwner}/${project.githubRepoName}" is private and requires separate authorization.`;
+        await prisma.project.update({
+          where: { id: project.id },
+          data: { githubSyncStatus: 'FAILED', githubSyncError: msg },
+        });
+        throw new ForbiddenError(msg, undefined, 'GITHUB_PRIVATE_REPO_REQUIRES_AUTH');
       }
 
       const rawCommits = commitsRes.ok && commitsRes.data ? commitsRes.data : [];

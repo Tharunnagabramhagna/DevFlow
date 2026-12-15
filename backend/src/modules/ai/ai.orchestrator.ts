@@ -1,3 +1,4 @@
+import { StarterAccessError } from './starterAllowance';
 import { VerificationStatus, ActivityAction, NotificationType } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { env } from '../../config/env';
@@ -29,19 +30,18 @@ import logger from '../../utils/logger';
 
 export class AIOrchestrationService {
   private primaryProvider: IAIProvider;
-  private fallbackProvider: IAIProvider;
   private agents: Map<AgentType, BaseAIAgent<any, any>> = new Map();
 
   // In-memory cache for recent executions to prevent duplicate rapid executions (2 minutes TTL)
   private recentExecutionCache: Map<string, { timestamp: number; data: any }> = new Map();
 
   constructor() {
-    this.fallbackProvider = new MockAIProvider();
+
 
     if (env.AI_PROVIDER === 'gemini' && env.GEMINI_API_KEY) {
       this.primaryProvider = new GeminiProvider(env.GEMINI_API_KEY, env.AI_MODEL);
     } else {
-      this.primaryProvider = this.fallbackProvider;
+      this.primaryProvider = new MockAIProvider();
     }
 
     this.registerDefaultAgents();
@@ -77,31 +77,29 @@ export class AIOrchestrationService {
   }
 
   /**
-   * Executes an agent with automated retry and fallback.
+   * Executes an agent with bounded retries.
    */
   async executeWithRetry<TInput, TOutput>(
     agent: BaseAIAgent<TInput, TOutput>,
     input: TInput,
-    retries = env.AI_MAX_RETRIES || 2
+    retries = env.AI_MAX_RETRIES || 2,
+    actorId?: string
   ) {
+    if (env.AI_PROVIDER === 'disabled') throw new BadRequestError('AI is disabled. Use manual review.');
     let lastError: Error | null = null;
-    let currentProvider = this.primaryProvider;
+    const currentProvider = this.primaryProvider;
 
     for (let attempt = 1; attempt <= retries + 1; attempt++) {
       try {
-        return await agent.run(input, currentProvider);
+        return await agent.run(input, currentProvider, { actorId });
       } catch (err: any) {
+        if (err instanceof StarterAccessError) throw err;
         lastError = err;
         logger.warn(
-          `AI Agent [${agent.agentType}] attempt ${attempt} failed on provider [${currentProvider.name}]: ${err.message}`
+          `AI Agent [${agent.agentType}] attempt ${attempt} failed on provider [${currentProvider.name}]`
         );
 
-        // Switch to fallback mock provider on failure if not already using it
-        if (currentProvider !== this.fallbackProvider) {
-          logger.info(`Switching Agent [${agent.agentType}] to fallback provider [${this.fallbackProvider.name}]`);
-          currentProvider = this.fallbackProvider;
-        }
-
+        // Retry only the configured provider. A failure must never become a mock pass.
         // Backoff delay before retry
         if (attempt <= retries) {
           const delay = Math.pow(2, attempt) * 200;
@@ -169,7 +167,7 @@ export class AIOrchestrationService {
         milestoneRequirements: milestone.requirements,
         evidenceItems: milestone.evidence,
         repositoryEvidence,
-      });
+      }, undefined, actorId);
 
       // 2. Milestone Verification Agent
       const verificationAgent = this.getAgent(AgentType.MILESTONE_VERIFICATION);
@@ -180,7 +178,7 @@ export class AIOrchestrationService {
         evidenceAnalysisFindings: evidenceResult.data,
         evidenceItems: milestone.evidence,
         repositoryEvidence,
-      });
+      }, undefined, actorId);
 
       // 3. Risk Detection Agent
       const riskAgent = this.getAgent(AgentType.RISK_DETECTION);
@@ -195,7 +193,7 @@ export class AIOrchestrationService {
         evidenceFindings: evidenceResult.data,
         verificationFindings: verificationResult.data,
         repositoryEvidence,
-      });
+      }, undefined, actorId);
 
       // 4. Payment Coordination Agent
       const paymentCoordinationAgent = this.getAgent(AgentType.PAYMENT_COORDINATION);
@@ -210,7 +208,7 @@ export class AIOrchestrationService {
         verificationStatus: verificationResult.data.verificationStatus,
         verificationScore: verificationResult.data.overallScore,
         existingPaymentsCount: 0,
-      });
+      }, undefined, actorId);
 
       // Map verification status
       let dbVerificationStatus: VerificationStatus = VerificationStatus.UNVERIFIED;
@@ -403,7 +401,7 @@ export class AIOrchestrationService {
         membersCount: project.members.length,
         recentActivities: project.activityLogs,
         repositoryEvidence,
-      });
+      }, undefined, actorId);
 
       // Save AIAnalysis record linked to project
       await prisma.aIAnalysis.create({
@@ -483,26 +481,26 @@ export class AIOrchestrationService {
     };
   }
 
-  async parseResumeDocument(input: ResumeParsingInput) {
-    return this.executeWithRetry(this.resumeParsingAgent, input);
+  async parseResumeDocument(actorId: string, input: ResumeParsingInput) {
+    return this.executeWithRetry(this.resumeParsingAgent, input, undefined, actorId);
   }
 
-  async analyzeTalentSearchQuery(naturalLanguageQuery: string) {
-    return this.executeWithRetry(this.talentQueryAnalyzer, { naturalLanguageQuery });
+  async analyzeTalentSearchQuery(actorId: string, naturalLanguageQuery: string) {
+    return this.executeWithRetry(this.talentQueryAnalyzer, { naturalLanguageQuery }, undefined, actorId);
   }
 
-  async evaluateTalentCandidates(input: {
+  async evaluateTalentCandidates(actorId: string, input: {
     queryText: string;
     mandatorySkills: string[];
     preferredSkills: string[];
     minYearsExperience: number | null;
     candidates: TalentRerankCandidateSummary[];
   }) {
-    return this.executeWithRetry(this.talentCandidateEvaluator, input);
+    return this.executeWithRetry(this.talentCandidateEvaluator, input, undefined, actorId);
   }
 
-  async refineOpportunityScope(input: OpportunityRefinementInput) {
-    return this.executeWithRetry(this.opportunityRefinementAgent, input);
+  async refineOpportunityScope(actorId: string, input: OpportunityRefinementInput) {
+    return this.executeWithRetry(this.opportunityRefinementAgent, input, undefined, actorId);
   }
 }
 

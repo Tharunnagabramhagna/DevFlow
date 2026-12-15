@@ -113,10 +113,10 @@ export const SecurityTab: React.FC<SecurityTabProps> = ({
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
               <Laptop className="w-5 h-5 text-[#2563EB]" />
-              <span>Active Browser Sessions</span>
+              <span>Demo sessions</span>
             </h2>
             <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              Devices and client runtimes currently signed into your DevFlow workspace.
+              Example devices only. Live session management is unavailable.
             </p>
           </div>
           <button
@@ -192,7 +192,7 @@ export const SecurityTab: React.FC<SecurityTabProps> = ({
               Cryptographic Commit Proofs
             </span>
             <span>
-              All deliverables require signed Git commits validated against requirement AST acceptance trees before payout release.
+              Only the project client can approve a submitted delivery revision.
             </span>
           </div>
 

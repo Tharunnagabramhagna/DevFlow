@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export interface AIProviderOptions {
+  actorId?: string;
   temperature?: number;
   maxOutputTokens?: number;
   timeoutMs?: number;

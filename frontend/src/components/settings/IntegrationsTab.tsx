@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { ExternalLink, CheckCircle2, RefreshCw, Shield, ArrowRight, Zap, Sparkles } from 'lucide-react';
 
 interface IntegrationsTabProps {
@@ -37,7 +37,7 @@ const PayPalLogo = ({ className = 'w-6 h-6' }: { className?: string }) => (
 );
 
 export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
-  isGuest: _isGuest,
+  isGuest,
   isClient: _isClient,
   githubConnected,
   githubUsername,
@@ -45,24 +45,10 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
   onOpenIntegrationsHub,
   onActionFeedback,
 }) => {
-  const [syncingGithub, setSyncingGithub] = useState(false);
-  const [syncingPaypal, setSyncingPaypal] = useState(false);
-
-  const handleSyncGithub = () => {
-    setSyncingGithub(true);
-    setTimeout(() => {
-      setSyncingGithub(false);
-      onActionFeedback('GitHub Repositories Synchronized', 'Latest commit refs and webhook signatures verified.', 'success');
-    }, 800);
-  };
-
-  const handleSyncPaypal = () => {
-    setSyncingPaypal(true);
-    setTimeout(() => {
-      setSyncingPaypal(false);
-      onActionFeedback('PayPal Webhook Status Active', 'Webhook listener verified with sandbox settlement endpoints.', 'success');
-    }, 800);
-  };
+  const syncingGithub = false;
+  const syncingPaypal = false;
+  const handleSyncGithub = onOpenIntegrationsHub;
+  const handleSyncPaypal = () => onActionFeedback('Payments paused', 'Invoice dispatch is disabled.', 'info');
 
   return (
     <div className="space-y-6 animate-in fade-in duration-200">
@@ -106,7 +92,7 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
                     ? 'text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800/60'
                     : 'text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/70 border border-amber-200 dark:border-amber-800/60'
                 }`}>
-                  <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                  <CheckCircle2 className={`w-3 h-3 ${githubConnected ? 'text-emerald-500' : 'text-amber-500'}`} />
                   <span>{githubConnected ? 'CONNECTED' : 'DISCONNECTED'}</span>
                 </span>
               </div>
@@ -139,21 +125,21 @@ export const IntegrationsTab: React.FC<IntegrationsTabProps> = ({
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-[#0C1524]/70 border border-slate-200/60 dark:border-[#26344B]/50 space-y-0.5">
-            <span className="text-slate-400 block text-[11px]">Connected Repository</span>
+            <span className="text-slate-400 block text-[11px]">GitHub Identity</span>
             <span className="font-semibold text-slate-800 dark:text-white font-mono">
-              {githubUsername ? `@${githubUsername}` : 'northstar-studio/payment-gateway'}
+              {githubUsername ? `@${githubUsername}` : isGuest ? 'northstar-studio/payment-gateway' : 'Not linked yet'}
             </span>
           </div>
           <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-[#0C1524]/70 border border-slate-200/60 dark:border-[#26344B]/50 space-y-0.5">
-            <span className="text-slate-400 block text-[11px]">Webhook Event Status</span>
-            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-              Active (200 OK &bull; Push/PR Events)
+            <span className="text-slate-400 block text-[11px]">Authorization Status</span>
+            <span className={`font-semibold ${githubConnected ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
+              {isGuest ? 'Demo Active (200 OK)' : githubConnected ? 'Authorized (see Integrations hub)' : 'Not configured for this account'}
             </span>
           </div>
           <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-[#0C1524]/70 border border-slate-200/60 dark:border-[#26344B]/50 space-y-0.5">
-            <span className="text-slate-400 block text-[11px]">Last Verified Deliverable</span>
+            <span className="text-slate-400 block text-[11px]">Project Repositories</span>
             <span className="font-semibold text-slate-800 dark:text-white font-mono">
-              Commit 8c92a10 (5m ago)
+              {isGuest ? 'Commit 8c92a10 (Demo)' : 'Managed in Integrations'}
             </span>
           </div>
         </div>

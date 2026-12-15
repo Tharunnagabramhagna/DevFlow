@@ -6,8 +6,10 @@ import { validateBody, validateQuery } from '../../middleware/validate';
 import { milestonesController } from './milestones.controller';
 import {
   CreateMilestoneSchema,
+  PlanningMilestoneSchema,
   UpdateMilestoneSchema,
   ReviewMilestoneSchema,
+  SubmitMilestoneSchema,
   MilestoneQuerySchema,
 } from './milestones.schema';
 
@@ -40,6 +42,7 @@ milestonesRouter.patch(
   '/:id',
   authenticate,
   requireMilestoneRole([ProjectMemberRole.OWNER, ProjectMemberRole.CLIENT]),
+  requireRole([Role.CLIENT]),
   validateBody(UpdateMilestoneSchema),
   milestonesController.updateMilestone
 );
@@ -54,19 +57,20 @@ milestonesRouter.delete(
 milestonesRouter.post(
   '/:id/submit',
   authenticate,
-  requireRole([Role.FREELANCER, Role.ADMIN]),
+  requireRole([Role.FREELANCER]),
   requireMilestoneRole([
     ProjectMemberRole.OWNER,
     ProjectMemberRole.LEAD_DEVELOPER,
     ProjectMemberRole.MEMBER,
   ]),
+  validateBody(SubmitMilestoneSchema),
   milestonesController.submitMilestone
 );
 
 milestonesRouter.post(
   '/:id/review',
   authenticate,
-  requireRole([Role.CLIENT, Role.ADMIN]),
+  requireRole([Role.CLIENT]),
   requireMilestoneRole([ProjectMemberRole.OWNER, ProjectMemberRole.CLIENT]),
   validateBody(ReviewMilestoneSchema),
   milestonesController.reviewMilestone
@@ -76,14 +80,15 @@ milestonesRouter.post(
 milestonesRouter.post(
   '/:id/approval',
   authenticate,
-  requireRole([Role.CLIENT, Role.ADMIN]),
+  requireRole([Role.CLIENT]),
   requireMilestoneRole([ProjectMemberRole.OWNER, ProjectMemberRole.CLIENT]),
-  async (req, res, next) => {
-    if (req.body?.status) {
-      req.body.decision = req.body.status === 'approved' ? 'APPROVED' : 'REJECTED';
-    }
-    return milestonesController.reviewMilestone(req, res, next);
-  }
+  validateBody(ReviewMilestoneSchema),
+  milestonesController.reviewMilestone
+);
+
+milestonesRouter.get('/:id/preview',
+  requireMilestoneRole([ProjectMemberRole.OWNER, ProjectMemberRole.CLIENT, ProjectMemberRole.LEAD_DEVELOPER, ProjectMemberRole.MEMBER]),
+  milestonesController.preview
 );
 
 // Router for /api/projects/:projectId/milestones (mounted in app or nested)
@@ -91,9 +96,18 @@ const projectMilestonesRouter = Router({ mergeParams: true });
 projectMilestonesRouter.use(authenticate, requireNonGuest);
 
 projectMilestonesRouter.post(
+  '/planning',
+  requireRole([Role.FREELANCER]),
+  requireProjectRole([ProjectMemberRole.OWNER]),
+  validateBody(PlanningMilestoneSchema),
+  milestonesController.createPlanningMilestone
+);
+
+projectMilestonesRouter.post(
   '/',
   authenticate,
   requireProjectRole([ProjectMemberRole.OWNER, ProjectMemberRole.CLIENT]),
+  requireRole([Role.CLIENT]),
   validateBody(CreateMilestoneSchema),
   milestonesController.createMilestone
 );

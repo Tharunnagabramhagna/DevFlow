@@ -1,3 +1,4 @@
+import { isPersonalProject } from '../projects/personalProject';
 import crypto from 'crypto';
 import {
   ActivityAction,
@@ -179,6 +180,33 @@ function toInstallationSummary(record: {
   };
 }
 
+function assertReadOnlyPermissions(permissions?: Record<string, string> | null): void {
+  if (!permissions || typeof permissions !== 'object') {
+    return;
+  }
+  const elevated = Object.entries(permissions)
+    .filter(([, level]) => typeof level === 'string' && level.toLowerCase() !== 'read')
+    .map(([scope, level]) => `${scope}:${level}`);
+  if (elevated.length > 0) {
+    throw new ForbiddenError(
+      'DevFlow GitHub App requires read-only repository permissions and rejects write or admin permissions.',
+      { elevated },
+      'GITHUB_APP_WRITE_PERMISSION_REJECTED'
+    );
+  }
+}
+
+function buildManageInstallationUrl(installation: {
+  installationId: number;
+  accountLogin: string;
+  accountType: string;
+}): string {
+  if (installation.accountType === 'Organization' && installation.accountLogin) {
+    return `https://github.com/organizations/${encodeURIComponent(installation.accountLogin)}/settings/installations/${installation.installationId}`;
+  }
+  return `https://github.com/settings/installations/${installation.installationId}`;
+}
+
 /**
  * Handles GitHub App installation handshake, Setup URL verification, authorized repository
  * reconciliation, installation-scoped listing, and project binding without legacy OAuth fallback.
@@ -190,7 +218,7 @@ export class GitHubAppInstallService {
   async initiateInstallation(
     user: VerifiedAccountUser,
     returnPath?: string
-  ): Promise<{ installUrl: string; rawState: string }> {
+  ): Promise<{ installUrl: string; rawState: string | null; alreadyInstalled: boolean }> {
     assertDeveloperOrAdmin(user.role);
 
     if (
@@ -203,6 +231,26 @@ export class GitHubAppInstallService {
         'GITHUB_APP_NOT_CONFIGURED',
         'GitHub App configuration (GITHUB_APP_ID, GITHUB_APP_SLUG, private key, and GITHUB_APP_ALLOWED_ACCOUNT_ID) is incomplete.'
       );
+    }
+
+    if (typeof (prisma.gitHubAppInstallation as unknown as { findFirst?: unknown })?.findFirst === 'function') {
+      const existing = await prisma.gitHubAppInstallation.findFirst({
+        where: {
+          userId: user.id,
+          status: { in: [GitHubInstallationStatus.ACTIVE, GitHubInstallationStatus.SUSPENDED] },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (
+        existing &&
+        (!env.GITHUB_APP_ALLOWED_ACCOUNT_ID || String(existing.accountId) === env.GITHUB_APP_ALLOWED_ACCOUNT_ID)
+      ) {
+        return {
+          installUrl: buildManageInstallationUrl(existing),
+          rawState: null,
+          alreadyInstalled: true,
+        };
+      }
     }
 
     const rawState = generateSecureToken(32);
@@ -221,7 +269,7 @@ export class GitHubAppInstallService {
     });
 
     const installUrl = `https://github.com/apps/${encodeURIComponent(env.GITHUB_APP_SLUG)}/installations/new?state=${encodeURIComponent(rawState)}`;
-    return { installUrl, rawState };
+    return { installUrl, rawState, alreadyInstalled: false };
   }
 
   /**
@@ -230,7 +278,7 @@ export class GitHubAppInstallService {
   private async consumeSetupState(
     state?: string,
     rawCookieState?: string
-  ): Promise<{ userId: string; returnPath: string }> {
+  ): Promise<{ userId: string; githubId: string | null; returnPath: string }> {
     if (
       typeof state !== 'string' ||
       !state.trim() ||
@@ -305,7 +353,7 @@ export class GitHubAppInstallService {
 
     const initiatingUser = await prisma.user.findUnique({
       where: { id: record.initiatingUserId },
-      select: { id: true, role: true },
+      select: { id: true, role: true, githubId: true },
     });
 
     if (!initiatingUser) {
@@ -316,8 +364,29 @@ export class GitHubAppInstallService {
 
     return {
       userId: initiatingUser.id,
+      githubId: (initiatingUser as { githubId?: string | null }).githubId ?? null,
       returnPath: sanitizeReturnPath(record.returnPath),
     };
+  }
+
+  /**
+   * Safely peeks the return path for an installation state ONLY for error redirect routing.
+   */
+  async peekReturnPath(state?: string): Promise<string> {
+    if (!state || typeof state !== 'string' || !state.trim()) {
+      return '/integrations';
+    }
+    try {
+      const record = await prisma.oAuthState.findUnique({
+        where: { stateHash: hashToken(state) },
+      });
+      if (record?.purpose === INSTALL_STATE_PURPOSE) {
+        return sanitizeReturnPath(record.returnPath);
+      }
+    } catch {
+      // Ignore lookup failures on error redirect fallback
+    }
+    return '/integrations';
   }
 
   /**
@@ -332,9 +401,13 @@ export class GitHubAppInstallService {
   }): Promise<{
     installation: SanitizedInstallationSummary;
     reconciledRepoCount: number;
+    autoLinkedProjectId?: string | null;
     returnPath: string;
   }> {
-    const { userId, returnPath } = await this.consumeSetupState(params.state, params.rawCookieState);
+    const { userId, githubId: linkedGitHubId, returnPath } = await this.consumeSetupState(
+      params.state,
+      params.rawCookieState
+    );
 
     if (params.setupAction === 'request') {
       throw new BadRequestError(
@@ -378,6 +451,18 @@ export class GitHubAppInstallService {
 
     assertAllowedInstallationAccount(metadata.account.id, metadata.account.type);
 
+    if (
+      linkedGitHubId &&
+      metadata.account.type === 'User' &&
+      String(metadata.account.id) !== linkedGitHubId
+    ) {
+      throw new ForbiddenError(
+        'GitHub App installation account does not match your authorized GitHub identity.',
+        { installationAccountId: metadata.account.id },
+        'GITHUB_APP_ACCOUNT_MISMATCH'
+      );
+    }
+
     if (metadata.suspendedAt) {
       throw new ForbiddenError(
         'This GitHub App installation is currently suspended.',
@@ -385,6 +470,8 @@ export class GitHubAppInstallService {
         'GITHUB_APP_SUSPENDED'
       );
     }
+
+    assertReadOnlyPermissions(metadata.permissions);
 
     const existing = await prisma.gitHubAppInstallation.findUnique({
       where: { installationId },
@@ -429,19 +516,106 @@ export class GitHubAppInstallService {
       installationId
     );
 
+    let autoLinkedProjectId: string | null = null;
+    if (metadata.repositorySelection === 'selected' && reconciledRepos.length === 1) {
+      autoLinkedProjectId = await this.tryAutoLinkSingleSelectedRepo(
+        userId,
+        returnPath,
+        reconciledRepos[0]
+      );
+    }
+
     logger.info('GitHub App installation verified and reconciled', {
       userId,
       installationRecordId: installationRecord.id,
       installationId,
       accountLogin: metadata.account.login,
       reconciledRepoCount: reconciledRepos.length,
+      autoLinkedProjectId,
     });
 
     return {
       installation: toInstallationSummary(installationRecord),
       reconciledRepoCount: reconciledRepos.length,
+      autoLinkedProjectId,
       returnPath,
     };
+  }
+
+  private async tryAutoLinkSingleSelectedRepo(
+    userId: string,
+    returnPath: string,
+    repo: GitHubRepositorySummary
+  ): Promise<string | null> {
+    const projectDelegate = prisma.project as unknown as { findMany?: unknown } | undefined;
+    const userDelegate = prisma.user as unknown as { findUnique?: unknown } | undefined;
+    if (typeof projectDelegate?.findMany !== 'function' || typeof userDelegate?.findUnique !== 'function') {
+      return null;
+    }
+
+    try {
+      const userRecord = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { id: true, email: true, role: true },
+      });
+      if (!userRecord || (userRecord.role !== Role.FREELANCER && userRecord.role !== Role.ADMIN)) {
+        return null;
+      }
+
+      const queryPart = returnPath.includes('?') ? returnPath.split('?')[1] : '';
+      const requestedProjectId = queryPart ? new URLSearchParams(queryPart).get('project')?.trim() || '' : '';
+
+      const eligibleProjects = await prisma.project.findMany({
+        where: {
+          isArchived: false,
+          OR: [
+            { createdById: userId },
+            { leadDeveloperId: userId },
+            { members: { some: { userId, role: { in: ['OWNER', 'LEAD_DEVELOPER', 'MEMBER'] } } } },
+          ],
+        },
+        select: {
+          id: true,
+          clientId: true,
+          leadDeveloperId: true,
+          budget: true,
+          createdById: true,
+          githubRepoOwner: true,
+          githubRepoName: true,
+        },
+      });
+
+      const targetProject = requestedProjectId
+        ? eligibleProjects.find((p) => {
+            if (p.id !== requestedProjectId) return false;
+            return isPersonalProject(p) ? p.createdById === userId : true;
+          })
+        : eligibleProjects.length === 1 &&
+            !eligibleProjects[0].githubRepoOwner &&
+            !eligibleProjects[0].githubRepoName &&
+            (!isPersonalProject(eligibleProjects[0]) || eligibleProjects[0].createdById === userId)
+          ? eligibleProjects[0]
+          : undefined;
+
+      if (!targetProject) {
+        return null;
+      }
+
+      const actor: VerifiedAccountUser = {
+        id: userRecord.id,
+        email: userRecord.email,
+        role: userRecord.role,
+      };
+
+      await this.connectProjectWithInstallation(targetProject.id, actor, {
+        repoFullName: repo.fullName,
+        githubRepoId: repo.id,
+      });
+
+      return targetProject.id;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -583,6 +757,61 @@ export class GitHubAppInstallService {
     };
   }
 
+  /**
+   * Re-verifies the user's active installation with GitHub and reconciles authorized repositories.
+   * Updates installation status honestly if GitHub reports suspension or uninstallation.
+   */
+  async reconcileUserInstallation(user: VerifiedAccountUser) {
+    assertDeveloperOrAdmin(user.role);
+    const installation = await this.getActiveInstallationForUser(user.id);
+    try {
+      const metadata = await githubAppService.getInstallationMetadata(installation.installationId);
+      if (metadata.suspendedAt) {
+        if (typeof (prisma.gitHubAppInstallation as any)?.update === 'function') {
+          await prisma.gitHubAppInstallation.update({
+            where: { id: installation.id },
+            data: { status: GitHubInstallationStatus.SUSPENDED, suspendedAt: new Date(metadata.suspendedAt) },
+          });
+        }
+        throw new ForbiddenError(
+          'Your GitHub App installation is currently suspended.',
+          { installationId: installation.installationId },
+          'GITHUB_APP_SUSPENDED'
+        );
+      }
+      assertReadOnlyPermissions(metadata.permissions);
+      let updatedInstallation = installation;
+      if (typeof (prisma.gitHubAppInstallation as any)?.update === 'function') {
+        const updated = await prisma.gitHubAppInstallation.update({
+          where: { id: installation.id },
+          data: {
+            repositorySelection: metadata.repositorySelection,
+            permissionsSnapshot: metadata.permissions as Prisma.InputJsonValue,
+          },
+        });
+        if (updated) {
+          updatedInstallation = updated;
+        }
+      }
+      const repos = await this.reconcileInstallationRepositories(installation.id, installation.installationId);
+      return {
+        installation: toInstallationSummary(updatedInstallation),
+        repositories: repos,
+        reconciledRepoCount: repos.length,
+      };
+    } catch (err) {
+      if (err instanceof AppError && err.code === 'GITHUB_APP_INSTALLATION_NOT_FOUND') {
+        if (typeof (prisma.gitHubAppInstallation as any)?.update === 'function') {
+          await prisma.gitHubAppInstallation.update({
+            where: { id: installation.id },
+            data: { status: GitHubInstallationStatus.UNINSTALLED, uninstalledAt: new Date() },
+          });
+        }
+      }
+      throw err;
+    }
+  }
+
   private async findAuthorizedRepoForInstallation(
     installationRecordId: string,
     githubRepoId?: number,
@@ -607,7 +836,11 @@ export class GitHubAppInstallService {
     input: { githubRepoId?: number | string; repoFullName?: string; owner?: string; repo?: string }
   ) {
     assertDeveloperOrAdmin(user.role);
-    await githubService.assertProjectAccess(projectId, user, true);
+    const project = await githubService.assertProjectAccess(projectId, user, true);
+    const personal = isPersonalProject(project);
+    if (personal && project.createdById !== user.id) {
+      throw new ForbiddenError('Only the owner can link a personal project.');
+    }
 
     const hasRepoId = input.githubRepoId !== undefined && input.githubRepoId !== null && input.githubRepoId !== '';
     const hasRepoNameInput = Boolean(
@@ -634,13 +867,16 @@ export class GitHubAppInstallService {
 
     const installation = await this.getActiveInstallationForUser(user.id);
 
+    // A stale saved selection or a publicly readable repository is insufficient.
+    if (personal) await this.reconcileInstallationRepositories(installation.id, installation.installationId);
+
     let authorizedRepo = await this.findAuthorizedRepoForInstallation(
       installation.id,
       requestedRepoId,
       requestedFullName
     );
 
-    if (!authorizedRepo) {
+    if (!personal && !authorizedRepo) {
       await this.reconcileInstallationRepositories(installation.id, installation.installationId);
       authorizedRepo = await this.findAuthorizedRepoForInstallation(
         installation.id,
@@ -672,35 +908,50 @@ export class GitHubAppInstallService {
       );
     }
 
-    const updatedProject = await prisma.project.update({
-      where: { id: projectId },
-      data: {
-        githubInstallationRecordId: installation.id,
-        githubRepoOwner: liveRepo.owner,
-        githubRepoName: liveRepo.name,
-        githubDefaultBranch: liveRepo.defaultBranch,
-        githubVisibility: liveRepo.private ? 'private' : 'public',
-        githubSyncStatus: 'PENDING',
-        githubSyncError: null,
-      },
-    });
+    const updatedProject = await prisma.$transaction(async tx => {
+      const current = await tx.project.findUnique({ where: { id: projectId } });
+      if (!current || current.isArchived || current.updatedAt?.getTime() !== project.updatedAt?.getTime()) {
+        throw new ConflictError('This project changed. Refresh before linking again.');
+      }
+      if (current.githubInstallationRecordId === installation.id &&
+          current.githubRepoOwner === liveRepo.owner && current.githubRepoName === liveRepo.name) return current;
 
-    await prisma.activityLog.create({
-      data: {
-        projectId,
-        userId: user.id,
-        action: ActivityAction.GITHUB_REPO_CONNECTED,
-        entityType: 'PROJECT',
-        entityId: projectId,
-        details: {
-          repoFullName: liveRepo.fullName,
-          githubRepoId: liveRepo.id,
-          visibility: liveRepo.private ? 'private' : 'public',
-          defaultBranch: liveRepo.defaultBranch,
-          installationId: installation.installationId,
-          authMethod: 'GITHUB_APP',
+      const updated = await tx.project.update({
+        where: { id: projectId, updatedAt: project.updatedAt },
+        data: {
+          githubInstallationRecordId: installation.id,
+          githubRepoOwner: liveRepo.owner,
+          githubRepoName: liveRepo.name,
+          githubDefaultBranch: liveRepo.defaultBranch,
+          githubVisibility: liveRepo.private ? 'private' : 'public',
+          githubSyncStatus: 'PENDING',
+          githubSyncError: null,
+          githubSyncedAt: null,
+          githubCachedData: Prisma.DbNull,
+          githubLastCommitSha: null,
+          githubLastCommitMessage: null,
+          githubLastCommitAt: null,
         },
-      },
+      });
+
+      await tx.activityLog.create({
+        data: {
+          projectId,
+          userId: user.id,
+          action: ActivityAction.GITHUB_REPO_CONNECTED,
+          entityType: 'PROJECT',
+          entityId: projectId,
+          details: {
+            repoFullName: liveRepo.fullName,
+            githubRepoId: liveRepo.id,
+            visibility: liveRepo.private ? 'private' : 'public',
+            defaultBranch: liveRepo.defaultBranch,
+            installationId: installation.installationId,
+            authMethod: 'GITHUB_APP',
+          },
+        },
+      });
+      return updated;
     });
 
     return {

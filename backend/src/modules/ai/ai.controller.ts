@@ -50,7 +50,7 @@ export class AIController {
         milestoneRequirements: milestone.requirements,
         evidenceItems: milestone.evidence,
         repositoryEvidence,
-      });
+      }, undefined, req.user!.id);
 
       res.status(200).json(result);
     } catch (err) {
@@ -79,7 +79,7 @@ export class AIController {
         requirements: milestone.requirements,
         evidenceItems: milestone.evidence,
         repositoryEvidence,
-      });
+      }, undefined, req.user!.id);
 
       res.status(200).json(result);
     } catch (err) {
@@ -112,7 +112,7 @@ export class AIController {
         milestoneStatus: milestone.status,
         recentActivitySummary: milestone.project.activityLogs,
         repositoryEvidence: buildSanitizedGitHubAIContext(milestone.project),
-      });
+      }, undefined, req.user!.id);
 
       res.status(200).json(result);
     } catch (err) {
@@ -149,7 +149,7 @@ export class AIController {
         verificationStatus: milestone.verificationResult?.status,
         verificationScore: milestone.verificationResult?.overallScore,
         existingPaymentsCount: milestone.payments.length,
-      });
+      }, undefined, req.user!.id);
 
       res.status(200).json(result);
     } catch (err) {

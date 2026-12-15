@@ -1,5 +1,6 @@
+import { useReportingCurrency } from '@/components/common/ReportingCurrency';
 import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { devFlowApi } from '@/services/api';
@@ -165,7 +166,6 @@ export const DashboardPage: React.FC = () => {
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newClientName, setNewClientName] = useState('');
-  const [newRepo, setNewRepo] = useState('');
   const [newBudget, setNewBudget] = useState('');
   const [projectFormError, setProjectFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -262,11 +262,11 @@ export const DashboardPage: React.FC = () => {
         github_account_in_use:
           'This GitHub account is already linked to a different DevFlow user.',
         github_not_configured:
-          'GitHub OAuth is not configured on the server (.env GITHUB_CLIENT_ID / SECRET missing).',
+          "GitHub sign-in isn’t configured on this server.",
       };
       setOauthBanner({
         type: 'error',
-        message: errorMessages[ghError] || `GitHub connection failed: ${ghError}`,
+        message: errorMessages[ghError] || 'GitHub connection could not be completed. Try again.',
       });
       navigate(location.pathname, { replace: true });
     }
@@ -298,14 +298,13 @@ export const DashboardPage: React.FC = () => {
           : 'Milestone delivery & verification workspace',
         clientName: newClientName.trim() || 'Workspace Client',
         clientEmail: '',
-        githubRepo: newRepo.trim(),
+        githubRepo: '',
         totalBudget: Number(newBudget) || 0,
         currency: 'USD',
       });
       setIsNewProjectModalOpen(false);
       setNewProjectName('');
       setNewClientName('');
-      setNewRepo('');
       setNewBudget('');
       await loadDashboard(selectedRange, true);
     } catch (err: any) {
@@ -323,7 +322,11 @@ export const DashboardPage: React.FC = () => {
     }
     setSyncingRepoId(projectId);
     try {
-      await devFlowApi.syncProjectRepo(projectId, true);
+      if (telemetry?.integrations?.github?.appInstalled) {
+        await devFlowApi.syncProjectApp(projectId, true);
+      } else {
+        await devFlowApi.syncProjectRepo(projectId, true);
+      }
       await loadDashboard(selectedRange, true);
     } catch (err: any) {
       setOauthBanner({
@@ -388,8 +391,7 @@ export const DashboardPage: React.FC = () => {
     });
   }, [isGuest, projects, milestones, telemetry?.projects, searchQuery]);
 
-  const financials = telemetry?.financials;
-  const currency = telemetry?.currency || financials?.currency || 'USD';
+  const { financials, currency, selector } = useReportingCurrency(telemetry?.financials);
 
   const activeProjectsCount = isGuest
     ? projects.length
@@ -403,7 +405,7 @@ export const DashboardPage: React.FC = () => {
 
   const clientPaidAmount = isGuest
     ? telemetry?.totalRevenuePaid ?? 0
-    : financials?.receivedPaymentAmount ?? telemetry?.totalRevenuePaid ?? 0;
+    : financials?.clientSpendAmount ?? financials?.receivedPaymentAmount ?? telemetry?.totalRevenuePaid ?? 0;
   const clientPendingAmount = isGuest
     ? telemetry?.pendingInvoicesAmount ?? 0
     : financials?.pendingPaymentAmount ?? telemetry?.pendingInvoicesAmount ?? 0;
@@ -480,7 +482,7 @@ export const DashboardPage: React.FC = () => {
     if (pts.length === 0) return null;
     const maxVal = Math.max(
       1,
-      ...pts.map((p) => Math.max(p.received, p.pending, p.disbursed))
+      ...pts.map((p) => Math.max(p.clientSpend ?? 0, p.received, p.pending, p.disbursed))
     );
     const width = 300;
     const height = 85;
@@ -497,7 +499,7 @@ export const DashboardPage: React.FC = () => {
 
     return {
       points: pts,
-      primaryLine: toCoords((p) => (isDeveloper ? p.disbursed || p.received : p.received)),
+      primaryLine: toCoords((p) => (isDeveloper ? p.disbursed || p.received : p.clientSpend ?? p.received)),
       secondaryLine: toCoords((p) => p.pending),
     };
   }, [financials?.timeSeries, isDeveloper]);
@@ -844,7 +846,7 @@ export const DashboardPage: React.FC = () => {
                   <GitBranch className="w-3 h-3" />
                   {githubConnected
                     ? `GitHub: @${user?.githubUsername || telemetry?.integrations?.github?.username || 'connected'}`
-                    : 'Connect GitHub'}
+                    : 'Link GitHub repository'}
                 </button>
               )}
             </div>
@@ -918,12 +920,13 @@ export const DashboardPage: React.FC = () => {
           </div>
         </section>
 
-        {/* 5 KPI Summary Cards */}
-        <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        {selector}
+        {/* Workspace metrics */}
+        <section className="ws-metrics" aria-label="Workspace metrics">
           {/* Card 1 */}
-          <div
-            onClick={() => navigate('/projects')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-blue-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={'/projects'}
+            className="ws-metric border border-[#1E293B] hover:border-blue-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Active Projects' : 'Assigned Projects'}</span>
@@ -937,12 +940,12 @@ export const DashboardPage: React.FC = () => {
                 {displayProjects.filter((p) => p.githubRepoOwner).length} linked repos
               </span>
             </div>
-          </div>
+          </Link>
 
           {/* Card 2 */}
-          <div
-            onClick={() => navigate('/milestones')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-slate-700 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={'/milestones'}
+            className="ws-metric border border-[#1E293B] hover:border-slate-700 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Active Milestones' : 'Total Milestones'}</span>
@@ -956,12 +959,12 @@ export const DashboardPage: React.FC = () => {
                 {telemetry?.approvedMilestonesCount ?? 0} approved
               </span>
             </div>
-          </div>
+          </Link>
 
           {/* Card 3 */}
-          <div
-            onClick={() => navigate('/verification')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-amber-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={'/verification'}
+            className="ws-metric border border-[#1E293B] hover:border-amber-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Pending Review' : 'Deliverables in Review'}</span>
@@ -975,12 +978,12 @@ export const DashboardPage: React.FC = () => {
                 <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
               )}
             </div>
-          </div>
+          </Link>
 
           {/* Card 4 */}
-          <div
-            onClick={() => navigate(isClient ? '/payments' : '/invoices')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-slate-700 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={isClient ? '/payments' : '/invoices'}
+            className="ws-metric border border-[#1E293B] hover:border-slate-700 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Total Paid' : 'Pending Earnings'}</span>
@@ -996,12 +999,12 @@ export const DashboardPage: React.FC = () => {
                 +{formatMoney(devHeldPayouts, currency)} held for payout
               </p>
             )}
-          </div>
+          </Link>
 
           {/* Card 5 */}
-          <div
-            onClick={() => navigate(isClient ? '/invoices' : '/payments')}
-            className="bg-[#0B1220] border border-[#1E293B] hover:border-emerald-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
+          <Link
+            to={isClient ? '/invoices' : '/payments'}
+            className="ws-metric border border-[#1E293B] hover:border-emerald-500/40 rounded-xl p-4 shadow-sm transition-colors cursor-pointer flex flex-col justify-between"
           >
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span>{isClient ? 'Pending Invoices' : 'Received Payouts'}</span>
@@ -1016,7 +1019,7 @@ export const DashboardPage: React.FC = () => {
                 {formatMoney(isClient ? clientPendingAmount : devReceivedPayouts, currency)}
               </span>
             </div>
-          </div>
+          </Link>
         </section>
 
         {/* Main 2-Column Responsive Split */}
@@ -1069,14 +1072,14 @@ export const DashboardPage: React.FC = () => {
                           onClick={() => setManualConnectModalOpen(true)}
                           className="px-4 py-2 rounded-lg bg-[#111C30] hover:bg-[#1A2845] border border-[#26344B] text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                          <GitBranch className="w-3.5 h-3.5" /> Connect GitHub
+                          <GitBranch className="w-3.5 h-3.5" /> Link GitHub repository
                         </button>
                       )}
                     </div>
                   )}
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="ws-overview-projects overflow-x-auto">
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="border-b border-[#1E293B] text-[10px] font-semibold uppercase tracking-wider text-slate-500">
@@ -1108,13 +1111,13 @@ export const DashboardPage: React.FC = () => {
                         return (
                           <tr
                             key={proj.id}
-                            onClick={() => navigate('/projects')}
+                            onClick={() => navigate(isGuest ? '/projects' : '/delivery/' + proj.id)}
                             className="hover:bg-white/[0.02] transition-colors cursor-pointer group"
                           >
                             <td className="py-3.5 px-5 font-medium text-white">
-                              <div className="group-hover:text-blue-400 transition-colors">
+                              <Link to={isGuest ? "/projects" : "/delivery/" + proj.id} onClick={event => event.stopPropagation()} className="group-hover:text-blue-400 transition-colors">
                                 {proj.title}
-                              </div>
+                              </Link>
                               <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-400">
                                 {hasRepo ? (
                                   <>
@@ -1131,8 +1134,8 @@ export const DashboardPage: React.FC = () => {
                                 )}
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 text-slate-300">{counterparty}</td>
-                            <td className="py-3.5 px-4 w-32">
+                            <td data-label={isClient ? 'Lead developer' : 'Client'} className="py-3.5 px-4 text-slate-300">{counterparty}</td>
+                            <td data-label="Progress" className="py-3.5 px-4 w-32">
                               <div className="flex items-center gap-2">
                                 <div className="flex-1 h-1.5 bg-slate-800 rounded-full overflow-hidden">
                                   <div
@@ -1147,13 +1150,13 @@ export const DashboardPage: React.FC = () => {
                                 </span>
                               </div>
                             </td>
-                            <td className="py-3.5 px-4 text-slate-300 max-w-[180px] truncate">
+                            <td data-label="Deliverable" className="py-3.5 px-4 text-slate-300 max-w-[180px] truncate">
                               {proj.currentDeliverable || 'No milestones yet'}
                             </td>
-                            <td className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
+                            <td data-label="Target date" className="py-3.5 px-4 text-slate-400 font-mono text-[11px]">
                               {formatShortDate(proj.targetDate)}
                             </td>
-                            <td className="py-3.5 px-5 text-right">
+                            <td data-label="Status" className="py-3.5 px-5 text-right">
                               <span
                                 className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-semibold border ${statusColor}`}
                               >
@@ -1169,30 +1172,19 @@ export const DashboardPage: React.FC = () => {
               )}
             </div>
 
-            {/* Autonomous Verification Agents Section */}
+            {/* Verification workspace */}
             <div className="bg-[#0B1220] border border-[#1E293B] rounded-xl p-5 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-purple-400" />
                   <h3 className="text-xs font-semibold uppercase tracking-wider text-white">
-                    Autonomous Verification Agents
+                    Verification workspace
                   </h3>
                 </div>
                 <div className="flex items-center gap-2">
                   <span
-                    className={`text-[10px] font-mono px-2.5 py-1 rounded border ${
-                      isGuest
-                        ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                        : telemetry?.integrations?.ai?.liveMode
-                          ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
-                          : 'bg-[#111C30] text-slate-400 border-[#26344B]'
-                    }`}
-                  >
-                    {isGuest
-                      ? 'Demo Simulation'
-                      : telemetry?.integrations?.ai?.liveMode
-                        ? `Gemini Live (${telemetry?.integrations?.ai?.provider})`
-                        : 'Fallback Provider Active'}
+                    className={"ws-status" + (isGuest ? " ws-status-demo" : "")}>
+                    {isGuest ? "Demo simulation" : "Manual review"}
                   </span>
                   <button
                     type="button"
@@ -1205,7 +1197,7 @@ export const DashboardPage: React.FC = () => {
               </div>
 
               <p className="text-xs text-slate-400 leading-relaxed">
-                AI agents inspect submitted code evidence against milestone acceptance criteria. Human client sign-off is required prior to invoicing and payout movement.
+                The client reviews submitted evidence against the milestone criteria. Approved revisions unlock an internal invoice preview.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
@@ -1217,7 +1209,7 @@ export const DashboardPage: React.FC = () => {
                         ? 'text-rose-300 bg-rose-500/10 border-rose-500/30'
                         : agent.status === 'UNAVAILABLE'
                           ? 'text-amber-300 bg-amber-500/10 border-amber-500/30'
-                          : 'text-slate-400 bg-slate-800/80 border-slate-700';
+                          : 'ws-status-muted';
 
                   const accentColors = [
                     'text-blue-400',
@@ -1227,10 +1219,10 @@ export const DashboardPage: React.FC = () => {
                   ];
 
                   return (
-                    <div
+                    <Link
                       key={agent.agentType}
-                      onClick={() => navigate('/agents')}
-                      className="bg-[#0F172A] border border-[#1E293B] hover:border-blue-500/40 rounded-xl p-4 flex flex-col justify-between transition-all cursor-pointer group"
+                      to="/agents"
+                      className="ws-agent border rounded-xl p-4 flex flex-col justify-between group"
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-[10px] font-mono font-semibold text-slate-400">
@@ -1265,7 +1257,7 @@ export const DashboardPage: React.FC = () => {
                             : `${agent.totalRuns} runs`}
                         </span>
                       </div>
-                    </div>
+                    </Link>
                   );
                 })}
               </div>
@@ -1289,7 +1281,7 @@ export const DashboardPage: React.FC = () => {
                       ? 'text-amber-300 bg-amber-500/10 border-amber-500/25'
                       : telemetry?.integrations?.paypal?.configured
                         ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
-                        : 'text-slate-400 bg-slate-800/80 border-slate-700'
+                        : 'ws-status-muted'
                   }`}
                 >
                   {isGuest
@@ -1417,7 +1409,7 @@ export const DashboardPage: React.FC = () => {
               ) : (
                 <div className="h-28 rounded-lg border border-dashed border-[#1E293B] bg-[#080D18]/60 flex flex-col items-center justify-center text-center px-4">
                   <span className="text-[11px] font-medium text-slate-400">
-                    No financial transactions in this window
+                    No transactions in this period
                   </span>
                   <span className="text-[10px] text-slate-500 mt-0.5">
                     Real chart data appears after approved milestones or settled payments.
@@ -1501,7 +1493,7 @@ export const DashboardPage: React.FC = () => {
                         onClick={() => setManualConnectModalOpen(true)}
                         className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer"
                       >
-                        Connect GitHub
+                        Link GitHub repository
                       </button>
                     )}
                     <button
@@ -1589,30 +1581,17 @@ export const DashboardPage: React.FC = () => {
                   className="w-full px-3 py-2 bg-[#111C30] border border-[#26344B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-400 font-medium mb-1">
-                    GitHub Repository (optional)
-                  </label>
-                  <input
-                    value={newRepo}
-                    onChange={(e) => setNewRepo(e.target.value)}
-                    placeholder="owner/repository"
-                    className="w-full px-3 py-2 bg-[#111C30] border border-[#26344B] rounded-lg text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 font-medium mb-1">Budget (USD)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={newBudget}
-                    onChange={(e) => setNewBudget(e.target.value)}
-                    placeholder="5000"
-                    className="w-full px-3 py-2 bg-[#111C30] border border-[#26344B] rounded-lg text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
-                  />
-                </div>
+              <div>
+                <label className="block text-slate-400 font-medium mb-1">Budget (USD)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={newBudget}
+                  onChange={(e) => setNewBudget(e.target.value)}
+                  placeholder="5000"
+                  className="w-full px-3 py-2 bg-[#111C30] border border-[#26344B] rounded-lg text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button

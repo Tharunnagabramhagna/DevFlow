@@ -14,6 +14,7 @@ import { evidenceRouter, milestoneEvidenceRouter } from './modules/evidence/evid
 import { invitationsRouter } from './modules/invitations/invitations.routes';
 import { notificationsRouter } from './modules/notifications/notifications.routes';
 import { milestoneAIRouter, projectAIRouter, aiCompatibilityRouter } from './modules/ai/ai.routes';
+import { aiChatRouter } from './modules/ai/aiChat.routes';
 import { paymentsRouter, projectPaymentsRouter } from './modules/payments/payments.routes';
 import { webhooksRouter } from './modules/webhooks/webhooks.routes';
 import { telemetryRouter } from './modules/telemetry/telemetry.routes';
@@ -125,6 +126,7 @@ export const createApp = (): Express => {
   // Mount Integration & Telemetry Routes (Phase 6)
   app.use('/api/telemetry', telemetryRouter);
   app.use('/api/github', githubRouter);
+  app.use('/api/ai/chat', aiChatRouter);
   app.use('/api/ai', aiCompatibilityRouter);
 
   // Mount Resume Studio & Talent Marketplace Routes

@@ -99,6 +99,7 @@ describe('Feature 2: AI-Powered Talent Marketplace Suite', () => {
 
   it('produces explainable match scores and distinguishes GitHub-observed vs resume/self-declared skills, handling insufficient data cleanly', async () => {
     const result = await talentMatchingService.rankCandidatesForQuery({
+      actorId: 'fixture-client',
       naturalLanguageQuery: 'Looking for a senior TypeScript and PostgreSQL developer for milestone APIs',
       explicitMandatorySkills: ['TypeScript', 'PostgreSQL'],
       explicitPreferredSkills: ['React'],

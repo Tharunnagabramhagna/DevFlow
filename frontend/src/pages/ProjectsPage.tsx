@@ -148,8 +148,8 @@ export const ProjectsPage: React.FC = () => {
   const [recentActivity, setRecentActivity] = useState<DashboardActivityItem[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [availableRepos, setAvailableRepos] = useState<GitHubRepositorySummary[]>([]);
+  const [hasAppInstall, setHasAppInstall] = useState(false);
   const [projectActivity, setProjectActivity] = useState<ProjectGitHubActivity | null>(null);
-  const [drawerRepoInput, setDrawerRepoInput] = useState('');
   const [syncingProjectId, setSyncingProjectId] = useState<string | null>(null);
   const [drawerMessage, setDrawerMessage] = useState<string | null>(null);
 
@@ -158,7 +158,6 @@ export const ProjectsPage: React.FC = () => {
   const [projectName, setProjectName] = useState('');
   const [clientName, setClientName] = useState('');
   const [clientEmail, setClientEmail] = useState('');
-  const [githubRepo, setGithubRepo] = useState('');
   const [totalBudget, setTotalBudget] = useState('');
   const [projectDesc, setProjectDesc] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -237,9 +236,18 @@ export const ProjectsPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isGuest || !(isDrawerOpen || (isCreateModalOpen && !personal))) return;
-    void devFlowApi.getGitHubRepositories({ perPage: 30 }).then(res => setAvailableRepos(res.data)).catch(() => setAvailableRepos([]));
-  }, [isDrawerOpen, isCreateModalOpen, personal, isGuest]);
+    if (isGuest || !isDrawerOpen) return;
+    void devFlowApi
+      .getGitHubAppRepositories({ perPage: 100 })
+      .then((res) => {
+        setAvailableRepos(res.data);
+        setHasAppInstall(Boolean(!res.error && res.installation));
+      })
+      .catch(() => {
+        setAvailableRepos([]);
+        setHasAppInstall(false);
+      });
+  }, [isDrawerOpen, isGuest]);
 
   const openProjectDrawer = async (proj: DisplayProject) => {
     if (proj.personal) {
@@ -247,7 +255,6 @@ export const ProjectsPage: React.FC = () => {
       return;
     }
     setSelectedProject(proj);
-    setDrawerRepoInput(proj.githubRepo || '');
     setDrawerMessage(null);
     setProjectActivity(null);
     setIsDrawerOpen(true);
@@ -260,23 +267,29 @@ export const ProjectsPage: React.FC = () => {
     }
   };
 
-  const handleLinkRepoInDrawer = async () => {
-    if (!selectedProject || !drawerRepoInput.trim() || isGuest) return;
+  const handleAttachSingleAppRepo = async () => {
+    if (!selectedProject || availableRepos.length !== 1 || isGuest) return;
+    const singleRepo = availableRepos[0];
     setSyncingProjectId(selectedProject.id);
     setDrawerMessage(null);
     try {
-      const linked = await devFlowApi.connectProjectRepo(selectedProject.id, drawerRepoInput.trim());
-      const resolvedFullName = linked.repository?.fullName || drawerRepoInput.trim();
-      setProjectActivity(linked);
-      setDrawerRepoInput(resolvedFullName);
+      await devFlowApi.connectProjectWithApp(selectedProject.id, {
+        repoFullName: singleRepo.fullName,
+        githubRepoId: singleRepo.id,
+      });
+      const resolvedFullName = singleRepo.fullName;
+      const actRes = await devFlowApi.getProjectGitHubActivity(selectedProject.id).catch(() => ({ data: null }));
+      if (actRes.data) {
+        setProjectActivity(actRes.data);
+      }
       setSelectedProject((prev) =>
         prev
           ? {
               ...prev,
               githubRepo: resolvedFullName,
               connectedRepoName: resolvedFullName.split('/').pop() || resolvedFullName,
-              githubSyncStatus: linked.syncStatus,
-              githubSyncedAt: linked.lastSyncedAt,
+              githubSyncStatus: actRes.data?.syncStatus || 'PENDING',
+              githubSyncedAt: actRes.data?.lastSyncedAt || null,
             }
           : prev
       );
@@ -287,13 +300,13 @@ export const ProjectsPage: React.FC = () => {
                 ...item,
                 githubRepo: resolvedFullName,
                 connectedRepoName: resolvedFullName.split('/').pop() || resolvedFullName,
-                githubSyncStatus: linked.syncStatus,
-                githubSyncedAt: linked.lastSyncedAt,
+                githubSyncStatus: actRes.data?.syncStatus || 'PENDING',
+                githubSyncedAt: actRes.data?.lastSyncedAt || null,
               }
             : item
         )
       );
-      setDrawerMessage(`Repository ${resolvedFullName} linked and synced.`);
+      setDrawerMessage(`Repository ${resolvedFullName} linked with read-only access.`);
     } catch (err) {
       setDrawerMessage(err instanceof Error ? err.message : 'Failed to connect repository');
     } finally {
@@ -306,7 +319,9 @@ export const ProjectsPage: React.FC = () => {
     setSyncingProjectId(projectId);
     setDrawerMessage(null);
     try {
-      const synced = await devFlowApi.syncProjectRepo(projectId, true);
+      const synced = hasAppInstall
+        ? await devFlowApi.syncProjectApp(projectId, true)
+        : await devFlowApi.syncProjectRepo(projectId, true);
       const syncedName = synced.repository?.fullName || synced.projectTitle;
       setProjectActivity(synced);
       setProjects((prev) =>
@@ -352,7 +367,7 @@ export const ProjectsPage: React.FC = () => {
         description: personal ? projectDesc.trim() : projectDesc.trim() || `Client deliverable scope for ${clientName.trim()}`,
         clientName: clientName.trim(),
         clientEmail: clientEmail.trim(),
-        githubRepo: githubRepo.trim(),
+        githubRepo: '',
         totalBudget: personal ? 0 : budgetNum,
         currency: 'USD',
       });
@@ -375,7 +390,6 @@ export const ProjectsPage: React.FC = () => {
       setProjectName('');
       setClientName('');
       setClientEmail('');
-      setGithubRepo('');
       setTotalBudget('');
       setProjectDesc('');
     } catch (err) {
@@ -1152,48 +1166,40 @@ export const ProjectsPage: React.FC = () => {
                     )}
                   </div>
 
-                  {availableRepos.length > 0 ? (
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={drawerRepoInput}
-                        onChange={(e) => setDrawerRepoInput(e.target.value)}
-                        className="flex-1 bg-[#111C30] border border-[#26344B] rounded-lg px-2.5 py-2 text-white font-mono text-xs focus:outline-none focus:border-blue-500"
-                      >
-                        <option value="">Select repository...</option>
-                        {availableRepos.map((repo) => (
-                          <option key={repo.id} value={repo.fullName}>
-                            {repo.fullName} {repo.private ? '(private)' : ''}
-                          </option>
-                        ))}
-                      </select>
+                  {selectedProject.githubRepo ? (
+                    <div className="text-[11px] text-emerald-300 bg-[#111C30] border border-emerald-500/30 rounded-lg px-2.5 py-2 font-mono">
+                      {selectedProject.githubRepo} · Read-only
+                    </div>
+                  ) : availableRepos.length === 1 ? (
+                    <div className="flex items-center justify-between gap-2 bg-[#111C30] border border-[#26344B] rounded-lg px-2.5 py-2">
+                      <span className="font-mono text-xs text-slate-200 truncate">
+                        {availableRepos[0].fullName} (Read-only)
+                      </span>
                       <button
                         type="button"
-                        onClick={handleLinkRepoInDrawer}
-                        disabled={!drawerRepoInput.trim() || syncingProjectId === selectedProject.id}
-                        className="px-3 py-2 rounded-lg bg-[#2563EB] hover:bg-blue-600 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        onClick={handleAttachSingleAppRepo}
+                        disabled={syncingProjectId === selectedProject.id}
+                        className="px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-blue-600 text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
                       >
                         <Link2 className="w-3.5 h-3.5" />
-                        <span>Link</span>
+                        <span>Attach</span>
                       </button>
+                    </div>
+                  ) : availableRepos.length > 1 ? (
+                    <div className="space-y-1.5 text-[11px] text-slate-300 bg-[#111C30] border border-[#26344B] rounded-lg px-2.5 py-2">
+                      <p>Multiple repositories are authorized (Read-only). Narrow selection on GitHub if attaching a single repository:</p>
+                      <ul className="space-y-1 font-mono text-slate-200">
+                        {availableRepos.map((repo) => (
+                          <li key={repo.id}>
+                            {repo.fullName} · Read-only{repo.private ? ' · Private' : ''}
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   ) : (
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        placeholder="owner/repository"
-                        value={drawerRepoInput}
-                        onChange={(e) => setDrawerRepoInput(e.target.value)}
-                        className="flex-1 bg-[#111C30] border border-[#26344B] rounded-lg px-2.5 py-2 text-white font-mono text-xs focus:outline-none focus:border-blue-500"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleLinkRepoInDrawer}
-                        disabled={!drawerRepoInput.trim() || syncingProjectId === selectedProject.id}
-                        className="px-3 py-2 rounded-lg bg-[#2563EB] hover:bg-blue-600 text-white font-semibold cursor-pointer disabled:opacity-50"
-                      >
-                        Bind
-                      </button>
-                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Authorize a repository via GitHub App in Integrations to link it here with read-only access.
+                    </p>
                   )}
 
                   {drawerMessage && (
@@ -1206,7 +1212,7 @@ export const ProjectsPage: React.FC = () => {
                       to={`/integrations?project=${encodeURIComponent(selectedProject.id)}`}
                       className="text-blue-400 hover:text-blue-300 font-semibold"
                     >
-                      Manage authorized GitHub App repositories in Integrations →
+                      Link GitHub repository in Integrations →
                     </Link>
                   </div>
 
@@ -1345,30 +1351,8 @@ export const ProjectsPage: React.FC = () => {
                 />
               </div>
 
-              <div>
-                <label className="block font-semibold text-slate-300 mb-1.5">GitHub Repository (owner/repo, optional)</label>
-                {availableRepos.length > 0 ? (
-                  <select
-                    value={githubRepo}
-                    onChange={(e) => setGithubRepo(e.target.value)}
-                    className="w-full bg-[#080D18] border border-[#26344B] rounded-xl px-4 py-2.5 text-white text-sm font-mono focus:outline-none focus:border-[#2563EB]"
-                  >
-                    <option value="">Link later</option>
-                    {availableRepos.map((repo) => (
-                      <option key={repo.id} value={repo.fullName}>
-                        {repo.fullName}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <input
-                    type="text"
-                    placeholder="owner/repository (optional)"
-                    value={githubRepo}
-                    onChange={(e) => setGithubRepo(e.target.value)}
-                    className="w-full bg-[#080D18] border border-[#26344B] rounded-xl px-4 py-2.5 text-white text-sm font-mono focus:outline-none focus:border-[#2563EB]"
-                  />
-                )}
+              <div className="rounded-xl border border-[#26344B] bg-[#080D18] px-4 py-2.5 text-xs text-slate-400">
+                GitHub repositories are linked read-only via Integrations after project creation.
               </div>
 
               <div>

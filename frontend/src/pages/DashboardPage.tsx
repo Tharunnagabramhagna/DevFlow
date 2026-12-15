@@ -166,7 +166,6 @@ export const DashboardPage: React.FC = () => {
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
   const [newProjectName, setNewProjectName] = useState('');
   const [newClientName, setNewClientName] = useState('');
-  const [newRepo, setNewRepo] = useState('');
   const [newBudget, setNewBudget] = useState('');
   const [projectFormError, setProjectFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -299,14 +298,13 @@ export const DashboardPage: React.FC = () => {
           : 'Milestone delivery & verification workspace',
         clientName: newClientName.trim() || 'Workspace Client',
         clientEmail: '',
-        githubRepo: newRepo.trim(),
+        githubRepo: '',
         totalBudget: Number(newBudget) || 0,
         currency: 'USD',
       });
       setIsNewProjectModalOpen(false);
       setNewProjectName('');
       setNewClientName('');
-      setNewRepo('');
       setNewBudget('');
       await loadDashboard(selectedRange, true);
     } catch (err: any) {
@@ -324,7 +322,11 @@ export const DashboardPage: React.FC = () => {
     }
     setSyncingRepoId(projectId);
     try {
-      await devFlowApi.syncProjectRepo(projectId, true);
+      if (telemetry?.integrations?.github?.appInstalled) {
+        await devFlowApi.syncProjectApp(projectId, true);
+      } else {
+        await devFlowApi.syncProjectRepo(projectId, true);
+      }
       await loadDashboard(selectedRange, true);
     } catch (err: any) {
       setOauthBanner({
@@ -844,7 +846,7 @@ export const DashboardPage: React.FC = () => {
                   <GitBranch className="w-3 h-3" />
                   {githubConnected
                     ? `GitHub: @${user?.githubUsername || telemetry?.integrations?.github?.username || 'connected'}`
-                    : 'Connect GitHub'}
+                    : 'Link GitHub repository'}
                 </button>
               )}
             </div>
@@ -1070,7 +1072,7 @@ export const DashboardPage: React.FC = () => {
                           onClick={() => setManualConnectModalOpen(true)}
                           className="px-4 py-2 rounded-lg bg-[#111C30] hover:bg-[#1A2845] border border-[#26344B] text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                          <GitBranch className="w-3.5 h-3.5" /> Connect GitHub
+                          <GitBranch className="w-3.5 h-3.5" /> Link GitHub repository
                         </button>
                       )}
                     </div>
@@ -1491,7 +1493,7 @@ export const DashboardPage: React.FC = () => {
                         onClick={() => setManualConnectModalOpen(true)}
                         className="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-semibold cursor-pointer"
                       >
-                        Connect GitHub
+                        Link GitHub repository
                       </button>
                     )}
                     <button
@@ -1579,30 +1581,17 @@ export const DashboardPage: React.FC = () => {
                   className="w-full px-3 py-2 bg-[#111C30] border border-[#26344B] rounded-lg text-white placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-400 font-medium mb-1">
-                    GitHub Repository (optional)
-                  </label>
-                  <input
-                    value={newRepo}
-                    onChange={(e) => setNewRepo(e.target.value)}
-                    placeholder="owner/repository"
-                    className="w-full px-3 py-2 bg-[#111C30] border border-[#26344B] rounded-lg text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 font-medium mb-1">Budget (USD)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={newBudget}
-                    onChange={(e) => setNewBudget(e.target.value)}
-                    placeholder="5000"
-                    className="w-full px-3 py-2 bg-[#111C30] border border-[#26344B] rounded-lg text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
-                  />
-                </div>
+              <div>
+                <label className="block text-slate-400 font-medium mb-1">Budget (USD)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={newBudget}
+                  onChange={(e) => setNewBudget(e.target.value)}
+                  placeholder="5000"
+                  className="w-full px-3 py-2 bg-[#111C30] border border-[#26344B] rounded-lg text-white font-mono placeholder:text-slate-500 focus:outline-none focus:border-blue-500"
+                />
               </div>
               <div className="flex justify-end gap-2 pt-2">
                 <button

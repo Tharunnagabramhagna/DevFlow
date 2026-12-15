@@ -642,10 +642,10 @@ export const devFlowApi = {
   /**
    * Initiate authenticated GitHub App installation flow returning the installation URL
    */
-  async initiateGitHubAppInstall(returnPath = '/dashboard'): Promise<{ installUrl: string }> {
+  async initiateGitHubAppInstall(returnPath = '/dashboard'): Promise<{ installUrl: string; alreadyInstalled?: boolean }> {
     const { isGuest, token } = getSessionContext();
     if (isGuest || !token) {
-      throw new Error('Sign in with a Developer account to connect GitHub App.');
+      throw new Error('Sign in with a Developer account to link a GitHub repository.');
     }
 
     const res = await fetch(`${BASE_URL}/github/app/install`, {
@@ -657,7 +657,7 @@ export const devFlowApi = {
     });
 
     if (res.ok) {
-      return (await res.json()) as { installUrl: string };
+      return (await res.json()) as { installUrl: string; alreadyInstalled?: boolean };
     }
 
     const err = await res.json().catch(() => ({}));

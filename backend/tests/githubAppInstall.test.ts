@@ -36,6 +36,7 @@ vi.mock('../src/config/database', () => {
     },
     project: {
       findUnique: vi.fn(),
+      findMany: vi.fn(),
       update: vi.fn(),
     },
     activityLog: {
@@ -150,6 +151,49 @@ describe('Stage 4: GitHub App Installation, Setup Callback & Project Binding', (
           }),
         })
       );
+    });
+
+    it('routes an already-installed user to GitHub repository-access management URL without creating new install state', async () => {
+      (prisma.gitHubAppInstallation.findFirst as any).mockResolvedValueOnce({
+        id: 'inst-existing-1',
+        installationId: 4455,
+        accountId: 777001,
+        accountLogin: 'tharun-dev',
+        accountType: 'User',
+        status: GitHubInstallationStatus.ACTIVE,
+      });
+
+      const res = await request(app)
+        .post('/api/github/app/install')
+        .set('Authorization', `Bearer ${devToken}`)
+        .send({ returnPath: '/integrations' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        installUrl: 'https://github.com/settings/installations/4455',
+        alreadyInstalled: true,
+      });
+      expect(prisma.oAuthState.create).not.toHaveBeenCalled();
+
+      (prisma.gitHubAppInstallation.findFirst as any).mockResolvedValueOnce({
+        id: 'inst-existing-org',
+        installationId: 8899,
+        accountId: 777001,
+        accountLogin: 'acme-org',
+        accountType: 'Organization',
+        status: GitHubInstallationStatus.ACTIVE,
+      });
+
+      const orgRes = await request(app)
+        .post('/api/github/app/install')
+        .set('Authorization', `Bearer ${devToken}`)
+        .send({ returnPath: '/integrations' });
+
+      expect(orgRes.status).toBe(200);
+      expect(orgRes.body).toEqual({
+        installUrl: 'https://github.com/organizations/acme-org/settings/installations/8899',
+        alreadyInstalled: true,
+      });
     });
 
     it('fails closed with 503 when GitHub App configuration is incomplete', async () => {
@@ -464,6 +508,229 @@ describe('Stage 4: GitHub App Installation, Setup Callback & Project Binding', (
       );
       const serializedUpsert = JSON.stringify((prisma.gitHubAppInstallation.upsert as any).mock.calls);
       expect(serializedUpsert).not.toContain('ghs_ephemeral_setup_token');
+    });
+
+    it('rejects write or admin permissions in setup callback metadata before storing installation', async () => {
+      mockValidStateConsumption();
+      global.fetch = vi.fn().mockResolvedValueOnce(
+        mockJsonResponse(200, {
+          id: 9901,
+          app_id: 5728161,
+          repository_selection: 'selected',
+          permissions: { metadata: 'read', contents: 'write' },
+          account: { id: 777001, login: 'tharun-dev', type: 'User' },
+        })
+      ) as any;
+
+      const res = await request(app)
+        .get(`/api/github/app/setup?installation_id=9901&setup_action=install&state=${rawState}`)
+        .set('Accept', 'application/json')
+        .set('Cookie', [`devflow_github_app_state=${rawState}`]);
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('GITHUB_APP_WRITE_PERMISSION_REJECTED');
+      expect(prisma.gitHubAppInstallation.upsert).not.toHaveBeenCalled();
+    });
+
+    it('redirects browser setup_action=request cleanly to github_app=pending without saving ACTIVE row', async () => {
+      mockValidStateConsumption();
+      const res = await request(app)
+        .get(`/api/github/app/setup?installation_id=9901&setup_action=request&state=${rawState}`)
+        .set('Accept', 'text/html')
+        .set('Cookie', [`devflow_github_app_state=${rawState}`]);
+
+      expect(res.status).toBe(302);
+      expect(res.headers.location).toContain('#/dashboard?github_app=pending');
+      expect(prisma.gitHubAppInstallation.upsert).not.toHaveBeenCalled();
+    });
+
+    it('auto-attaches single selected repo only when ?project= or unambiguous single project matches, never for all-repos grant', async () => {
+      const targetProjectId = 'proj-single-1';
+      (prisma.oAuthState.findUnique as any).mockResolvedValue({
+        id: 'os-app-2',
+        stateHash,
+        initiatingUserId: 'user-dev-1',
+        purpose: 'INSTALL_GITHUB_APP',
+        returnPath: `/integrations?project=${targetProjectId}`,
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+        usedAt: null,
+      });
+      (prisma.oAuthState.updateMany as any).mockResolvedValue({ count: 1 });
+      (prisma.user.findUnique as any).mockResolvedValue({
+        id: 'user-dev-1',
+        email: 'dev@devflow.test',
+        role: Role.FREELANCER,
+      });
+
+      global.fetch = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url === 'https://api.github.com/app/installations/9901') {
+          return mockJsonResponse(200, {
+            id: 9901,
+            app_id: 5728161,
+            repository_selection: 'selected',
+            permissions: { metadata: 'read', contents: 'read' },
+            account: { id: 777001, login: 'tharun-dev', type: 'User' },
+          });
+        }
+        if (url === 'https://api.github.com/app/installations/9901/access_tokens') {
+          return mockJsonResponse(201, {
+            token: 'ghs_ephemeral_setup_token_2',
+            expires_at: new Date(Date.now() + 3600_000).toISOString(),
+          });
+        }
+        if (url.startsWith('https://api.github.com/installation/repositories')) {
+          return mockJsonResponse(200, {
+            total_count: 1,
+            repositories: [
+              {
+                id: 501,
+                name: 'devflow-app',
+                full_name: 'tharun-dev/devflow-app',
+                private: true,
+                default_branch: 'main',
+                owner: { login: 'tharun-dev' },
+              },
+            ],
+          });
+        }
+        if (url === 'https://api.github.com/repos/tharun-dev/devflow-app') {
+          return mockJsonResponse(200, {
+            id: 501,
+            name: 'devflow-app',
+            full_name: 'tharun-dev/devflow-app',
+            private: true,
+            default_branch: 'main',
+            owner: { login: 'tharun-dev' },
+          });
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      }) as any;
+
+      const projectTimestamp = new Date();
+      (prisma.gitHubAppInstallation.findUnique as any).mockResolvedValue(null);
+      (prisma.gitHubAppInstallation.findFirst as any).mockResolvedValue({
+        id: 'inst-rec-1',
+        installationId: 9901,
+        userId: 'user-dev-1',
+        accountId: 777001,
+        accountLogin: 'tharun-dev',
+        accountType: 'User',
+        repositorySelection: 'selected',
+        status: GitHubInstallationStatus.ACTIVE,
+      });
+      (prisma.gitHubAppInstallation.upsert as any).mockResolvedValue({
+        id: 'inst-rec-1',
+        installationId: 9901,
+        userId: 'user-dev-1',
+        accountId: 777001,
+        accountLogin: 'tharun-dev',
+        accountType: 'User',
+        repositorySelection: 'selected',
+        status: GitHubInstallationStatus.ACTIVE,
+      });
+      (prisma.project.findMany as any).mockResolvedValue([
+        {
+          id: targetProjectId,
+          clientId: null,
+          clientName: null,
+          budget: 0,
+          createdById: 'user-dev-1',
+          githubRepoOwner: null,
+          githubRepoName: null,
+        },
+      ]);
+      (prisma.project.findUnique as any).mockResolvedValue({
+        id: targetProjectId,
+        isArchived: false,
+        clientId: null,
+        clientName: null,
+        budget: 0,
+        createdById: 'user-dev-1',
+        leadDeveloperId: 'user-dev-1',
+        members: [],
+        updatedAt: projectTimestamp,
+        githubInstallationRecordId: null,
+        githubRepoOwner: null,
+        githubRepoName: null,
+      });
+      (prisma.gitHubAuthorizedRepo.findFirst as any).mockResolvedValue({
+        id: 'auth-repo-1',
+        githubRepoId: 501,
+        fullName: 'tharun-dev/devflow-app',
+      });
+      (prisma.project.update as any).mockResolvedValue({
+        id: targetProjectId,
+        githubInstallationRecordId: 'inst-rec-1',
+        githubRepoOwner: 'tharun-dev',
+        githubRepoName: 'devflow-app',
+        githubDefaultBranch: 'main',
+        githubVisibility: 'private',
+        githubSyncStatus: 'PENDING',
+      });
+
+      const res = await request(app)
+        .get(`/api/github/app/setup?installation_id=9901&setup_action=install&state=${rawState}`)
+        .set('Accept', 'application/json')
+        .set('Cookie', [`devflow_github_app_state=${rawState}`]);
+
+      expect(res.status).toBe(200);
+      expect(res.body.autoLinkedProjectId).toBe(targetProjectId);
+
+      // Now verify repository_selection='all' NEVER auto-attaches even with 1 repo
+      (prisma.project.update as any).mockClear();
+      (prisma.oAuthState.findUnique as any).mockResolvedValue({
+        id: 'os-app-3',
+        stateHash,
+        initiatingUserId: 'user-dev-1',
+        purpose: 'INSTALL_GITHUB_APP',
+        returnPath: `/integrations?project=${targetProjectId}`,
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+        usedAt: null,
+      });
+      global.fetch = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url === 'https://api.github.com/app/installations/9901') {
+          return mockJsonResponse(200, {
+            id: 9901,
+            app_id: 5728161,
+            repository_selection: 'all',
+            permissions: { metadata: 'read', contents: 'read' },
+            account: { id: 777001, login: 'tharun-dev', type: 'User' },
+          });
+        }
+        if (url === 'https://api.github.com/app/installations/9901/access_tokens') {
+          return mockJsonResponse(201, {
+            token: 'ghs_ephemeral_setup_token_3',
+            expires_at: new Date(Date.now() + 3600_000).toISOString(),
+          });
+        }
+        if (url.startsWith('https://api.github.com/installation/repositories')) {
+          return mockJsonResponse(200, {
+            total_count: 1,
+            repositories: [
+              {
+                id: 501,
+                name: 'devflow-app',
+                full_name: 'tharun-dev/devflow-app',
+                private: true,
+                default_branch: 'main',
+                owner: { login: 'tharun-dev' },
+              },
+            ],
+          });
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      }) as any;
+
+      const allRes = await request(app)
+        .get(`/api/github/app/setup?installation_id=9901&setup_action=install&state=${rawState}`)
+        .set('Accept', 'application/json')
+        .set('Cookie', [`devflow_github_app_state=${rawState}`]);
+
+      expect(allRes.status).toBe(200);
+      expect(allRes.body.autoLinkedProjectId).toBeNull();
+      expect(prisma.project.update).not.toHaveBeenCalled();
     });
   });
 

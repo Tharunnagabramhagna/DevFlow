@@ -25,6 +25,7 @@ const rsaKey = require('node:crypto').generateKeyPairSync('rsa', { modulusLength
   format: 'pem',
 });
 const fixtureGithubId = Math.floor(10000000 + Math.random() * 80000000);
+const fixtureInstallId = Math.floor(100000 + Math.random() * 80000000);
 const dummyServerGeminiKey = randomUUID();
 
 Object.assign(process.env, {
@@ -100,88 +101,94 @@ GeminiProvider.prototype.generateChatReply = function (params) {
   return origGenerateChatReply.call(this, params);
 };
 
-// Block unexpected external network calls; service local OAuth token/user and public metadata fixture URLs only.
+// Block unexpected external network calls; service local GitHub App & Gemini fixture URLs only.
 let externalProviderCalls = 0;
-let lastPublicFetchAuthHeader = null;
-let publicSyncRev = 0;
-global.fetch = async (input, init) => {
+let appFixtureMode = 'single'; // 'single' | 'multi' | 'all_one' | 'wrong_account' | 'revoked' | 'write_perm'
+global.fetch = async (input) => {
   const url = String(input);
-  if (url === 'https://github.com/login/oauth/access_token') {
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({
-        access_token: 'gho_local_fixture_token_12345',
-        scope: 'read:user user:email',
-        token_type: 'bearer',
+  if (url === `https://api.github.com/app/installations/${fixtureInstallId}`) {
+    if (appFixtureMode === 'revoked') {
+      return new Response(JSON.stringify({ message: 'Not Found' }), {
+        status: 404,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    return new Response(
+      JSON.stringify({
+        id: fixtureInstallId,
+        app_id: 123,
+        repository_selection: appFixtureMode === 'all_one' ? 'all' : 'selected',
+        permissions:
+          appFixtureMode === 'write_perm'
+            ? { metadata: 'read', contents: 'write' }
+            : { metadata: 'read', contents: 'read', pull_requests: 'read' },
+        account: {
+          id: appFixtureMode === 'wrong_account' ? fixtureGithubId + 999 : fixtureGithubId,
+          login: appFixtureMode === 'wrong_account' ? 'wrong-user' : 'octo-local-dev',
+          type: 'User',
+        },
       }),
-    };
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
   }
-  if (url === 'https://api.github.com/user') {
-    return {
-      ok: true,
-      status: 200,
-      headers: new Headers({ 'x-oauth-scopes': 'read:user, user:email' }),
-      json: async () => ({
-        id: fixtureGithubId,
-        login: 'octo-local-dev',
-        name: 'Octo Local Developer',
-        email: 'octo@example.test',
-        avatar_url: `https://avatars.githubusercontent.com/u/${fixtureGithubId}?v=4`,
+  if (url === `https://api.github.com/app/installations/${fixtureInstallId}/access_tokens`) {
+    return new Response(
+      JSON.stringify({
+        token: 'ghs_local_fixture_app_token',
+        expires_at: new Date(Date.now() + 3600_000).toISOString(),
       }),
-    };
+      { status: 201, headers: { 'content-type': 'application/json' } }
+    );
   }
-  if (url === 'https://api.github.com/repos/octo-local-dev/secret-private') {
-    lastPublicFetchAuthHeader = new Headers(init?.headers).get('Authorization');
-    return new Response(JSON.stringify({ message: 'Not Found' }), {
-      status: 404,
-      headers: { 'content-type': 'application/json' },
-    });
+  if (url.startsWith('https://api.github.com/installation/repositories')) {
+    const repos =
+      appFixtureMode === 'multi'
+        ? [
+            {
+              id: 901234,
+              name: 'solo-app',
+              full_name: 'octo-local-dev/solo-app',
+              private: true,
+              default_branch: 'main',
+              owner: { login: 'octo-local-dev' },
+            },
+            {
+              id: 901235,
+              name: 'second-app',
+              full_name: 'octo-local-dev/second-app',
+              private: false,
+              default_branch: 'main',
+              owner: { login: 'octo-local-dev' },
+            },
+          ]
+        : [
+            {
+              id: 901234,
+              name: 'solo-app',
+              full_name: 'octo-local-dev/solo-app',
+              private: true,
+              default_branch: 'main',
+              owner: { login: 'octo-local-dev' },
+            },
+          ];
+    return new Response(
+      JSON.stringify({ total_count: repos.length, repositories: repos }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
   }
-  if (url === 'https://api.github.com/repos/octo-local-dev/public-notes') {
-    lastPublicFetchAuthHeader = new Headers(init?.headers).get('Authorization');
+  if (url === 'https://api.github.com/repos/octo-local-dev/solo-app') {
     return new Response(
       JSON.stringify({
         id: 901234,
-        name: 'public-notes',
-        full_name: 'octo-local-dev/public-notes',
-        private: false,
+        name: 'solo-app',
+        full_name: 'octo-local-dev/solo-app',
+        private: true,
         default_branch: 'main',
-        html_url: 'https://github.com/octo-local-dev/public-notes',
-        description: 'Public fixture repository',
-        language: 'TypeScript',
-        open_issues_count: 0,
-        pushed_at: '2026-12-10T10:00:00Z',
+        html_url: 'https://github.com/octo-local-dev/solo-app',
         owner: { login: 'octo-local-dev' },
       }),
       { status: 200, headers: { 'content-type': 'application/json' } }
     );
-  }
-  if (url.startsWith('https://api.github.com/repos/octo-local-dev/public-notes/commits?')) {
-    publicSyncRev++;
-    return new Response(
-      JSON.stringify([
-        {
-          sha: `abcdef123456789000000000000000000000000${publicSyncRev}`,
-          html_url: 'https://github.com/octo-local-dev/public-notes/commit/abcdef1',
-          commit: { message: `Public fixture commit #${publicSyncRev}`, author: { name: 'Octo', date: '2026-12-10T10:00:00Z' } },
-          author: { login: 'octo-local-dev', avatar_url: null },
-        },
-      ]),
-      { status: 200, headers: { 'content-type': 'application/json' } }
-    );
-  }
-  if (url.startsWith('https://api.github.com/repos/octo-local-dev/public-notes/commits/')) {
-    return new Response(JSON.stringify({ stats: { additions: 3, deletions: 1 }, files: [] }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    });
-  }
-  if (
-    url.startsWith('https://api.github.com/repos/octo-local-dev/public-notes/pulls?') ||
-    url.startsWith('https://api.github.com/repos/octo-local-dev/public-notes/issues?')
-  ) {
-    return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } });
   }
   externalProviderCalls++;
   throw new Error('Unexpected external provider call: ' + url);
@@ -306,11 +313,11 @@ async function createSignedUpUser(browser, role, name) {
     // 1. Offline mode (no GitHub / Gemini credentials) checks honest unconfigured states and exits cleanly
     if (offlineMode) {
       await devA.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
-      await devA.page.getByText(/GitHub sign-in isn’t configured/i).first().waitFor();
+      await devA.page.getByText(/GitHub App isn’t configured/i).first().waitFor();
+      assert.equal(await devA.page.getByRole('button', { name: 'Link GitHub repository' }).count(), 0);
       assert.equal(await devA.page.getByRole('button', { name: 'Connect GitHub' }).count(), 0);
-      assert.equal(await devA.page.getByRole('button', { name: /Install GitHub App/i }).count(), 0);
       const bodyText = await devA.page.locator('body').innerText();
-      assert(!bodyText.includes('GITHUB_CLIENT_ID') && !bodyText.includes('GITHUB_CLIENT_SECRET'));
+      assert(!bodyText.includes('GITHUB_APP_PRIVATE_KEY') && !bodyText.includes('GITHUB_CLIENT_SECRET'));
       await devA.page.getByRole('button', { name: 'AI summaries' }).click();
       await devA.page.getByText('App-managed key not configured (gemini-3.5-flash)').waitFor();
       await devA.page.getByRole('link', { name: 'Open AI chat' }).click();
@@ -346,116 +353,117 @@ async function createSignedUpUser(browser, role, name) {
       return;
     }
 
-    // 3. Default BYOK + Direct GitHub Connection WITHOUT a DevFlow project + Separate Public Repo Linking
+    // 3. One-button GitHub App flow ("Link GitHub repository") with no project required + no second repo picker
     await devA.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
-    await devA.page.getByText('Not connected · No repositories linked').waitFor();
-    await devA.page.getByText('1. Account connection').waitFor();
-    assert.equal(await devA.page.getByRole('button', { name: /Install GitHub App/i }).count(), 0);
-    await devA.page.getByRole('button', { name: 'Connect GitHub' }).first().waitFor();
+    await devA.page.getByText('Not linked · No repositories linked').waitFor();
+    assert.equal(await devA.page.getByRole('button', { name: 'Connect GitHub' }).count(), 0);
+    assert.equal(await devA.page.getByPlaceholder('owner/repository').count(), 0);
+    assert.equal(await devA.page.locator('#connection-repo').count(), 0);
+    const linkButtons = devA.page.getByRole('button', { name: 'Link GitHub repository' });
+    assert.equal(await linkButtons.count(), 1);
 
     // Verify canceled consent renders honest alert without saving credentials
     await devA.page.goto(origin + '/#/integrations?github_error=access_denied', { waitUntil: 'networkidle' });
     await devA.page.getByText('GitHub authorization was canceled. No credentials were saved.').waitFor();
 
-    // Verify expired/invalid callback state redirects safely with error alert without linking
-    await devA.page.goto(`${origin}/api/auth/github/callback?code=bad&state=expired-or-invalid-state`, {
+    // Verify expired/invalid setup state redirects safely with error alert
+    await devA.page.goto(`${origin}/api/github/app/setup?installation_id=${fixtureInstallId}&setup_action=install&state=expired-or-invalid-state`, {
       waitUntil: 'networkidle',
     });
     await devA.page.getByText(/GitHub authorization expired or did not match your signed-in session/i).waitFor();
 
-    // Intercept redirect to github.com/login/oauth/authorize when clicking main "Connect GitHub" action
-    let interceptedOAuthUrl = null;
-    await devA.page.route('https://github.com/**', async (route) => {
-      interceptedOAuthUrl = route.request().url();
-      await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Local GitHub Mock Consent</body></html>' });
-    });
-    await devA.page.locator('#github-panel').getByRole('button', { name: 'Connect GitHub' }).click();
-    await devA.page.waitForFunction(() => location.hostname === 'github.com');
-    assert(interceptedOAuthUrl && interceptedOAuthUrl.startsWith('https://github.com/login/oauth/authorize'));
-    const parsedAuthorize = new URL(interceptedOAuthUrl);
-    assert.equal(parsedAuthorize.searchParams.get('scope'), 'read:user user:email');
-    const oauthState = parsedAuthorize.searchParams.get('state');
-    assert(oauthState, 'Expected non-empty one-time OAuth state');
+    // Intercept redirect to GitHub App installation flow when clicking single "Link GitHub repository" button
+    const clickLinkAndGetGitHubUrl = async (targetPage) => {
+      let capturedUrl = null;
+      await targetPage.route('https://github.com/**', async (route) => {
+        capturedUrl = route.request().url();
+        await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>GitHub App Fixture</body></html>' });
+      });
+      await targetPage.getByRole('button', { name: 'Link GitHub repository' }).click();
+      await targetPage.waitForFunction(() => location.hostname === 'github.com');
+      await targetPage.unroute('https://github.com/**');
+      return capturedUrl;
+    };
 
-    // Complete real callback with one-time cookie + state bound to Dev A
-    await devA.page.unroute('https://github.com/**');
+    // Organization approval pending (setup_action=request) must show "Approval pending", NOT "Connected"
+    const pendingInstallUrl = await clickLinkAndGetGitHubUrl(devA.page);
+    assert(pendingInstallUrl && pendingInstallUrl.startsWith('https://github.com/apps/devflow-local-fixture/installations/new'));
+    const pendingState = new URL(pendingInstallUrl).searchParams.get('state');
     await devA.page.goto(
-      `${origin}/api/auth/github/callback?code=local_fixture_code&state=${encodeURIComponent(oauthState)}`,
+      `${origin}/api/github/app/setup?installation_id=${fixtureInstallId}&setup_action=request&state=${encodeURIComponent(pendingState)}`,
       { waitUntil: 'networkidle' }
     );
-    assert.match(devA.page.url(), /#\/integrations\?github=connected/);
-    await devA.page.getByText(/Connected as @octo-local-dev/).first().waitFor();
-    const devARow = await prisma.user.findUniqueOrThrow({ where: { id: devA.id } });
-    assert.equal(devARow.githubAccessToken, null);
-    assert.equal(devARow.githubScopes, 'read:user user:email');
+    await devA.page.getByText('Approval pending').first().waitFor();
+    assert.equal(await devA.page.getByText(/Connected · Read-only/i).count(), 0);
+    assert.equal(await prisma.gitHubAppInstallation.count({ where: { userId: devA.id, status: 'ACTIVE' } }), 0);
 
-    // Account isolation & Duplicate GitHub identity rejection on Dev B
-    await devB.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
-    assert.equal(await devB.page.getByText('@octo-local-dev').count(), 0);
-    let devBOAuthUrl = null;
-    await devB.page.route('https://github.com/**', async (route) => {
-      devBOAuthUrl = route.request().url();
-      await route.fulfill({ status: 200, contentType: 'text/html', body: '<html><body>Dev B Consent</body></html>' });
-    });
-    await devB.page.locator('#github-panel').getByRole('button', { name: 'Connect GitHub' }).click();
-    await devB.page.waitForFunction(() => location.hostname === 'github.com');
-    const devBState = new URL(devBOAuthUrl).searchParams.get('state');
-    await devB.page.unroute('https://github.com/**');
-    await devB.page.goto(
-      `${origin}/api/auth/github/callback?code=local_fixture_dup&state=${encodeURIComponent(devBState)}`,
+    // Wrong GitHub account mismatch rejected cleanly
+    appFixtureMode = 'wrong_account';
+    await devA.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
+    const wrongUrl = await clickLinkAndGetGitHubUrl(devA.page);
+    const wrongState = new URL(wrongUrl).searchParams.get('state');
+    await devA.page.goto(
+      `${origin}/api/github/app/setup?installation_id=${fixtureInstallId}&setup_action=install&state=${encodeURIComponent(wrongState)}`,
       { waitUntil: 'networkidle' }
     );
-    await devB.page.getByText(/already connected to a different DevFlow user/i).waitFor();
-    const devBRow = await prisma.user.findUniqueOrThrow({ where: { id: devB.id } });
-    assert.equal(devBRow.githubId, null);
+    await devA.page.getByText(/not permitted for this DevFlow installation/i).first().waitFor();
 
-    // Public vs. Private repository linking on an eligible Dev A project (without GitHub App or OAuth repo scope)
+    // Happy path: Single selected repository on GitHub returns straight to Integrations as Connected (Read-only)
+    appFixtureMode = 'single';
+    await devA.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
+    const happyUrl = await clickLinkAndGetGitHubUrl(devA.page);
+    const happyState = new URL(happyUrl).searchParams.get('state');
+    await devA.page.goto(
+      `${origin}/api/github/app/setup?installation_id=${fixtureInstallId}&setup_action=install&state=${encodeURIComponent(happyState)}`,
+      { waitUntil: 'networkidle' }
+    );
+    assert.match(devA.page.url(), /#\/integrations\?github_app=connected/);
+    await devA.page.getByText('Connected (Read-only) · octo-local-dev/solo-app').first().waitFor();
+    await devA.page.getByText(/Connected · Read-only · Private/i).waitFor();
+    assert.equal(await devA.page.locator('#connection-repo').count(), 0);
+
+    // Re-clicking "Link GitHub repository" when already installed routes to GitHub repository-access management URL
+    const manageUrl = await clickLinkAndGetGitHubUrl(devA.page);
+    assert.equal(manageUrl, `https://github.com/settings/installations/${fixtureInstallId}`);
+
+    // Create a project without a client/budget and verify multiple & all-repos grants NEVER auto-attach silently
     const soloProject = await prisma.project.create({
       data: {
-        title: 'Public Notes Personal Project',
+        title: 'App ReadOnly Solo Project',
         status: 'ACTIVE',
         createdById: devA.id,
         members: { create: { userId: devA.id, role: 'OWNER' } },
       },
     });
-    await devA.page.reload({ waitUntil: 'networkidle' });
-    await devA.page.locator('#connection-public-project').selectOption(soloProject.id);
-    await devA.page.locator('#connection-public-repo').fill('octo-local-dev/secret-private');
-    await devA.page.locator('#github-panel').getByRole('button', { name: 'Link a public repository' }).click();
-    await devA.page.getByText(/not found or is not publicly accessible/i).first().waitFor();
-    assert.equal(lastPublicFetchAuthHeader, null);
+    appFixtureMode = 'multi';
+    await devA.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
+    await devA.page.getByRole('button', { name: 'Refresh access' }).click();
+    await devA.page.getByText(/2 selected repositories authorized/i).waitFor();
+    await devA.page.getByText('octo-local-dev/second-app').waitFor();
     assert.equal((await prisma.project.findUniqueOrThrow({ where: { id: soloProject.id } })).githubRepoName, null);
 
-    await devA.page.locator('#connection-public-repo').fill('octo-local-dev/public-notes');
-    await devA.page.locator('#github-panel').getByRole('button', { name: 'Link a public repository' }).click();
-    await devA.page.getByText('Public metadata link · Ownership not verified').waitFor();
-    assert.equal(lastPublicFetchAuthHeader, null);
-    const linkedSolo = await prisma.project.findUniqueOrThrow({ where: { id: soloProject.id } });
-    assert.equal(linkedSolo.githubRepoName, 'public-notes');
-    assert.equal(linkedSolo.githubVisibility, 'public');
-    assert.equal(linkedSolo.githubInstallationRecordId, null);
-    await devA.page.getByRole('button', { name: 'Sync' }).click();
-    await devA.page.getByText(/Last successful sync/i).waitFor();
+    // All-repositories grant returning 1 repo must NOT be treated as single-selected
+    appFixtureMode = 'all_one';
+    const allInstallUrl = `${origin}/api/github/app/setup?installation_id=${fixtureInstallId}&setup_action=install`;
+    const reState = new URL(await clickLinkAndGetGitHubUrl((await (async () => {
+      await prisma.gitHubAppInstallation.updateMany({ where: { userId: devA.id }, data: { status: 'UNINSTALLED' } });
+      await devA.page.reload({ waitUntil: 'networkidle' });
+      return devA.page;
+    })()))).searchParams.get('state');
+    await devA.page.goto(`${allInstallUrl}&state=${encodeURIComponent(reState)}`, { waitUntil: 'networkidle' });
+    await devA.page.getByText(/All repositories authorized \(Read-only\)/i).first().waitFor();
+    assert.equal((await prisma.project.findUniqueOrThrow({ where: { id: soloProject.id } })).githubRepoName, null);
 
-    // Public link alone must NOT grant client approval or invoice preview eligibility on a planning milestone
-    const soloMilestone = await prisma.milestone.create({
-      data: {
-        projectId: soloProject.id,
-        title: 'Public Repo Planning Item',
-        requirements: ['Verify public metadata boundary'],
-        paymentAmount: 0,
-        currency: 'USD',
-        status: 'PENDING',
-      },
-    });
-    const previewAttempt = await devA.page.evaluate(async (msId) => {
-      const ref = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' }).then((r) => r.json());
-      const res = await fetch('/api/milestones/' + msId + '/preview', {
-        headers: { Authorization: 'Bearer ' + ref.accessToken },
-      });
-      return res.status;
-    }, soloMilestone.id);
-    assert.equal(previewAttempt, 409);
+    // Account isolation on Dev B: never sees Dev A's installation or repos
+    await devB.page.goto(origin + '/#/integrations', { waitUntil: 'networkidle' });
+    assert.equal(await devB.page.getByText('octo-local-dev').count(), 0);
+    await devB.page.getByText('Not linked · No repositories linked').waitFor();
+
+    // Revoked access updates honestly on Refresh access
+    appFixtureMode = 'revoked';
+    await devA.page.getByRole('button', { name: 'Refresh access' }).click();
+    await devA.page.getByText(/expired, was revoked, or was suspended/i).waitFor();
+    await devA.page.getByText(/Access revoked/i).first().waitFor();
 
     // 2. Gemini Integrations Setup + Session-Only BYOK Fallback + AI Chat
     const secretSessionKey = 'AIzaSyLocalSessionTestKey000123456789';

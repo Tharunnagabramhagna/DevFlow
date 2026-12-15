@@ -148,19 +148,18 @@ async function run() {
     await card.waitFor();
     await fit('repositories');
     await card.getByText('Link repository').press('Enter');
-    const picker=page.locator('#connection-repo');
-    await picker.waitFor();
-    assert.equal(await page.locator('#connection-project').inputValue(),id);
-    assert(await button('Link repository').isDisabled());
-    await picker.selectOption(fullName);
+    await page.getByText('Connected · Read-only').waitFor();
+    assert.equal(await page.locator('#connection-repo').count(), 0);
+    assert.equal(await page.getByPlaceholder('owner/repository').count(), 0);
     const path='/github/app/projects/'+id+'/connect';
     const body={githubRepoId:42,repoFullName:fullName};
     const {githubAppService}=require('../../backend/dist/modules/github/github-app.service');
-    const link=button('Link repository');
+    const link=button('Attach to '+title);
+    await link.waitFor();
     for (const [scenario,code,message] of [
       ['restricted','GITHUB_APP_RESTRICTED',/contact GitHub Support/],
       ['revoked','GITHUB_APP_INSTALLATION_NOT_FOUND',/revoked/],
-      ['denied','GITHUB_RESOURCE_NOT_FOUND',/Select the repository/],
+      ['denied','GITHUB_RESOURCE_NOT_FOUND',/Repository access is missing/],
       ['temporary','GITHUB_API_UNAVAILABLE',/temporarily unavailable/],
     ]) {
       mode=scenario;
@@ -171,7 +170,7 @@ async function run() {
       assert.equal(result.error?.code,code);
       await page.getByRole('alert').filter({hasText:message}).waitFor();
       assert.equal((await dbProject()).githubRepoName,null);
-      assert.equal(await page.locator('.connection-repo').count(),0);
+      assert.equal(await page.locator('.connection-repo:not([aria-label="Connected repository"])').count(),0);
       await fit(scenario);
     }
     mode='ok';
@@ -182,13 +181,13 @@ async function run() {
     assert.equal((await dbProject()).githubRepoName,null);
     const before=linkChecks;
     await link.dblclick();
-    await page.getByText(/1 linked repository/).first().waitFor();
+    await page.getByText(title + ' · Read-only').waitFor();
     assert.equal(linkChecks-before,1);
     assert.equal((await dbProject()).githubRepoName,repo.name);
     assert.equal((await api(dev,path,body)).status,200);
     assert.equal(await prisma.activityLog.count({where:{projectId:id,action:'GITHUB_REPO_CONNECTED'}}),1);
     await page.reload();
-    await page.locator('.connection-repo').getByText(fullName).waitFor();
+    await page.locator('.connection-repo:not([aria-label="Connected repository"])').getByText(fullName).waitFor();
     const keyRes = await localFetch(origin+'/api/ai/chat/session-key',{
       method:'POST',
       headers:{Origin:origin,'Content-Type':'application/json',Authorization:'Bearer '+admin.accessToken},

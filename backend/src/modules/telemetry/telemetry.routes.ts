@@ -535,7 +535,10 @@ telemetryRouter.get('/connections', authenticate, requireNonGuest, async (req, r
         appRestrictedByAllowlist,
         appSlug: appConfigured ? env.GITHUB_APP_SLUG || null : null,
         appAccountLogin: latestInstallation?.accountLogin ?? null,
+        appAccountType: latestInstallation?.accountType ?? null,
         appInstallationId: active ? active.installationId : null,
+        appManageInstallationId:
+          active?.installationId ?? (app === 'suspended' ? latestInstallation?.installationId ?? null : null),
         appRepositorySelection: active ? active.repositorySelection : null,
         authorizedRepos: allowed && active ? active.authorizedRepos : [],
         oauthLinked,

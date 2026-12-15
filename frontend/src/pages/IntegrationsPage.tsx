@@ -410,13 +410,20 @@ function PayPalPanel({
   );
 }
 
-function Services({ data, refresh }: { data: Connections; refresh: () => void }) {
+function Services({ data, refresh, approvalPending }: {
+  data: Connections;
+  refresh: () => void;
+  approvalPending: boolean;
+}) {
   const { github, paypal, paypalSetup, ai, gemini } = data;
   const { isDeveloper, isAdmin } = useAuth();
-  const access = githubAccess(github, isDeveloper);
+  const access = githubAccess(github, isDeveloper, approvalPending);
   const { preview, failed, retry } = useInvoicePreview();
   const device = useDeviceStatus();
   const project = new URLSearchParams(useLocation().search).get('project');
+  const installReturnPath = project
+    ? `/integrations?project=${encodeURIComponent(project)}`
+    : '/integrations';
   const [selected, setSelected] = useState<ServiceId | null>(() => !project && matchMedia(compact).matches ? null : 'github');
   useEffect(() => {
     if (project && access.app) document.getElementById('connection-project')?.focus();
@@ -427,17 +434,6 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
     media.addEventListener('change', resize);
     return () => media.removeEventListener('change', resize);
   }, []);
-
-  function showGitHub() {
-    setSelected('github');
-    requestAnimationFrame(() => {
-      const target = document.querySelector<HTMLElement>(
-        '#github-panel #connection-public-project, #github-panel .connection-repo a, #github-panel #connection-project'
-      );
-      target?.focus();
-      target?.scrollIntoView({ block: 'nearest' });
-    });
-  }
 
   function service(id: ServiceId, name: string, icon: ReactNode, status: ReactNode, action: ReactNode, body: ReactNode) {
     const active = selected === id;
@@ -468,33 +464,14 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
   const provider = { configured: 'Provider configured', simulation: 'Simulation mode', disabled: 'Remote provider disabled' };
   const githubAction = !isDeveloper ? (
     <p>{access.guidance}</p>
-  ) : access.canConnect ? (
+  ) : access.canLink ? (
     <ConnectGitHub
       github={github}
-      mode="oauth"
-      label={github.oauthReauthRequired ? 'Reconnect GitHub' : 'Connect GitHub'}
+      label="Link GitHub repository"
+      returnPath={installReturnPath}
     />
-  ) : !github.oauthConfigured ? (
-    <>
-      <p>{access.guidance}</p>
-      {access.canLinkPublic && (
-        <button type="button" className="connection-action" onClick={showGitHub}>
-          Link a public repository <ArrowRight />
-        </button>
-      )}
-    </>
-  ) : access.linked.length ? (
-    <button type="button" className="connection-action" onClick={showGitHub}>
-      View repositories <ArrowRight />
-    </button>
-  ) : access.canLinkPublic ? (
-    <button type="button" className="connection-action" onClick={showGitHub}>
-      Link a public repository <ArrowRight />
-    </button>
   ) : (
-    <Link className="connection-action" to="/repository-projects">
-      Create a personal project <ArrowRight />
-    </Link>
+    <p>{access.guidance}</p>
   );
 
   const paypalStatusLabel =
@@ -535,7 +512,7 @@ function Services({ data, refresh }: { data: Connections; refresh: () => void })
       <div className="connection-grid">
         {service('github', 'GitHub', <GitHubLogo />,
           <p>{access.summary}</p>, githubAction,
-          <GitHubControls github={github} access={access} refresh={refresh} />)}
+          <GitHubControls github={github} access={access} refresh={refresh} approvalPending={approvalPending} />)}
         {service('paypal', 'PayPal', <PayPalLogo />,
           paypalCardInfo,
           paypalCardAction,
@@ -587,33 +564,46 @@ function githubBannerText(search: string): { kind: 'error' | 'status'; text: str
     if (error === 'access_denied' || error === 'canceled') {
       return { kind: 'error', text: 'GitHub authorization was canceled. No credentials were saved.' };
     }
-    if (error === 'session_mismatch' || error === 'invalid_state' || error === 'UNAUTHORIZED') {
+    if (
+      error === 'session_mismatch' ||
+      error === 'invalid_state' ||
+      error === 'UNAUTHORIZED' ||
+      error === 'GITHUB_APP_STATE_MISMATCH' ||
+      error === 'GITHUB_APP_STATE_INVALID' ||
+      error === 'GITHUB_APP_STATE_REUSED' ||
+      error === 'GITHUB_APP_STATE_EXPIRED'
+    ) {
       return { kind: 'error', text: 'GitHub authorization expired or did not match your signed-in session. Try again below.' };
     }
-    if (error === 'github_account_in_use') {
-      return { kind: 'error', text: 'That GitHub account is already connected to a different DevFlow user. No changes were saved.' };
+    if (error === 'github_account_in_use' || error === 'GITHUB_APP_INSTALLATION_CONFLICT') {
+      return { kind: 'error', text: 'That GitHub App installation is already connected to a different DevFlow user. No changes were saved.' };
     }
-    if (error === 'github_not_configured' || error === 'GITHUB_NOT_CONFIGURED') {
-      return { kind: 'error', text: 'GitHub sign-in isn’t configured on this server yet.' };
+    if (error === 'GITHUB_APP_ACCOUNT_MISMATCH' || error === 'GITHUB_APP_ACCOUNT_NOT_ALLOWED') {
+      return { kind: 'error', text: 'That GitHub account is not permitted for this DevFlow installation.' };
     }
-    if (error === 'missing_repo_scope') {
-      return { kind: 'error', text: 'GitHub login did not grant repository access. Authorize repository access via GitHub below.' };
+    if (error === 'GITHUB_APP_WRITE_PERMISSION_REJECTED') {
+      return { kind: 'error', text: 'DevFlow requires read-only repository permissions. Remove write or admin permissions on GitHub and retry.' };
+    }
+    if (error === 'GITHUB_APP_SUSPENDED') {
+      return { kind: 'error', text: 'This GitHub App installation is currently suspended on GitHub. Restore access and try again.' };
+    }
+    if (error === 'GITHUB_APP_INSTALL_PENDING_APPROVAL') {
+      return { kind: 'status', text: 'Approval pending: Organization admin approval is required on GitHub before repository access becomes active.' };
+    }
+    if (error === 'github_not_configured' || error === 'GITHUB_NOT_CONFIGURED' || error === 'GITHUB_APP_NOT_CONFIGURED') {
+      return { kind: 'error', text: 'GitHub App isn’t configured on this server yet.' };
     }
     if (error === 'GITHUB_APP_RESTRICTED') {
       return { kind: 'error', text: 'GitHub restricted this application. The application owner must contact GitHub Support before retrying.' };
     }
     return { kind: 'error', text: 'GitHub authorization did not finish. Check your saved access below.' };
   }
-  const gh = params.get('github');
-  if (gh === 'connected') {
-    return { kind: 'status', text: 'GitHub account connected. You can link a public repository to an eligible project below.' };
-  }
   const appState = params.get('github_app');
   if (appState === 'connected') {
-    return { kind: 'status', text: 'GitHub App installation saved and authorized repositories updated.' };
+    return { kind: 'status', text: 'GitHub repository access verified and saved (read-only).' };
   }
   if (appState === 'pending') {
-    return { kind: 'status', text: 'GitHub App installation request recorded. Finish approval on GitHub, then refresh.' };
+    return { kind: 'status', text: 'Approval pending: Organization admin approval is required on GitHub before repository access becomes active.' };
   }
   return null;
 }
@@ -622,6 +612,10 @@ export function IntegrationsPage() {
   const { isGuest } = useAuth();
   const { data, failed, retry } = useWorkspaceRead<Connections>('connections', validConnections);
   const location = useLocation();
+  const params = new URLSearchParams(location.search);
+  const approvalPending =
+    params.get('github_app') === 'pending' ||
+    params.get('github_error') === 'GITHUB_APP_INSTALL_PENDING_APPROVAL';
   const banner = githubBannerText(location.search);
   return (
     <ReportFrame title="Integrations" settings>
@@ -633,7 +627,7 @@ export function IntegrationsPage() {
       ) : <>
         {banner?.kind === 'error' && <p role="alert">{banner.text}</p>}
         {banner?.kind === 'status' && <p role="status">{banner.text}</p>}
-        {data ? <Services data={data} refresh={retry} /> :
+        {data ? <Services data={data} refresh={retry} approvalPending={approvalPending} /> :
           <ReadState name="integrations" failed={failed} retry={retry} />}
       </>}
     </ReportFrame>

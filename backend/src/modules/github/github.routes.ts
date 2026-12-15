@@ -310,17 +310,24 @@ githubRouter.post('/app/install', authenticate, requireNonGuest, async (req: Req
   try {
     const user = assertVerifiedUser(req);
     const returnPath = typeof req.body?.returnPath === 'string' ? req.body.returnPath : '/dashboard';
-    const { installUrl, rawState } = await githubAppInstallService.initiateInstallation(user, returnPath);
+    const { installUrl, rawState, alreadyInstalled } = await githubAppInstallService.initiateInstallation(
+      user,
+      returnPath
+    );
 
-    res.cookie(GITHUB_APP_INSTALL_STATE_COOKIE, rawState, {
-      httpOnly: true,
-      secure: env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: 10 * 60 * 1000,
-    });
+    if (rawState) {
+      res.cookie(GITHUB_APP_INSTALL_STATE_COOKIE, rawState, {
+        httpOnly: true,
+        secure: env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: 10 * 60 * 1000,
+      });
+    } else {
+      res.clearCookie(GITHUB_APP_INSTALL_STATE_COOKIE, { path: '/' });
+    }
 
-    res.status(200).json({ installUrl });
+    res.status(200).json({ installUrl, alreadyInstalled });
   } catch (err) {
     next(err);
   }
@@ -340,7 +347,8 @@ githubRouter.get('/app/setup', async (req: Request, res: Response, next: NextFun
     if (oauthError) {
       const returnPath = await githubAppInstallService.peekReturnPath(state);
       if (wantsHtml) {
-        res.redirect(`${env.CLIENT_URL}/#${returnPath}?github_error=${encodeURIComponent(oauthError)}`);
+        const sep = returnPath.includes('?') ? '&' : '?';
+        res.redirect(`${env.CLIENT_URL}/#${returnPath}${sep}github_error=${encodeURIComponent(oauthError)}`);
         return;
       }
       throw new BadRequestError(`GitHub App setup canceled: ${oauthError}`, undefined, oauthError.toUpperCase());
@@ -363,22 +371,29 @@ githubRouter.get('/app/setup', async (req: Request, res: Response, next: NextFun
         connected: true,
         installation: result.installation,
         reconciledRepoCount: result.reconciledRepoCount,
+        autoLinkedProjectId: result.autoLinkedProjectId ?? null,
         returnPath: result.returnPath,
       });
       return;
     }
 
+    const sep = result.returnPath.includes('?') ? '&' : '?';
     res.redirect(
-      `${env.CLIENT_URL}/#${result.returnPath}?github_app=connected&installation_id=${result.installation.installationId}`
+      `${env.CLIENT_URL}/#${result.returnPath}${sep}github_app=connected&installation_id=${result.installation.installationId}`
     );
   } catch (err) {
     if (wantsHtml) {
       const returnPath = await githubAppInstallService.peekReturnPath(state);
+      const sep = returnPath.includes('?') ? '&' : '?';
       const code =
         err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
           ? (err as { code: string }).code
           : 'github_app_setup_failed';
-      res.redirect(`${env.CLIENT_URL}/#${returnPath}?github_error=${encodeURIComponent(code)}`);
+      if (code === 'GITHUB_APP_INSTALL_PENDING_APPROVAL') {
+        res.redirect(`${env.CLIENT_URL}/#${returnPath}${sep}github_app=pending`);
+        return;
+      }
+      res.redirect(`${env.CLIENT_URL}/#${returnPath}${sep}github_error=${encodeURIComponent(code)}`);
       return;
     }
     next(err);

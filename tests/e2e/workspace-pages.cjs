@@ -181,10 +181,11 @@ async function verify(browser, client, dev, atlas) {
   };
 
   await includes(c, 'No repositories linked');
-  await includes(c, 'A project developer can connect GitHub and link repositories.');
+  await includes(c, 'A project developer links authorized GitHub repositories.');
   await includes(c, 'Invoice sending disabled');
   await emptyPreview(c);
   assert.equal(await button(c,'Connect GitHub').count(), 0);
+  assert.equal(await button(c,'Link GitHub repository').count(), 0);
   assert.equal(await button(c,'Link a public repository').count(), 0);
   await button(c, 'PayPal').press('Enter');
   assert(await button(c,'PayPal').evaluate(el => el.matches(':focus-visible')));
@@ -248,7 +249,7 @@ async function verify(browser, client, dev, atlas) {
     authorizedRepos:{create:{githubRepoId:42,fullName:'example/atlas'}},
   }});
   await open(a,integrations);
-  await includes(a, configured ? 'Not connected · No repositories linked' : 'GitHub sign-in isn’t configured · No repositories linked');
+  await includes(a, configured ? 'Connected (Read-only) · example/atlas' : 'GitHub App isn’t configured · No repositories linked');
   await checkPreview(a);
   await a.setViewportSize({width:390,height:844});
   await open(a,integrations);
@@ -268,14 +269,9 @@ async function verify(browser, client, dev, atlas) {
       return repo;
     };
     await button(a,'GitHub').press('Enter');
-    await a.locator('#github-panel .connection-access summary').click();
-    const picker = a.getByRole('combobox',{name:'Project',exact:true}).nth(1);
-    await picker.waitFor();
-    await picker.selectOption(atlas.id);
-    await button(a,'Load repositories').click();
-    await a.locator('#connection-repo').selectOption('example/atlas');
-    await button(a,'Link repository').click();
-    await includes(a,'Not connected · 1 linked repository');
+    await a.locator('#connection-project').selectOption(atlas.id);
+    await button(a,'Attach to Atlas Storefront').click();
+    await includes(a,'Atlas Storefront · Read-only');
     const saved = await prisma.project.findUniqueOrThrow({where:{id:atlas.id}});
     assert.equal(saved.githubInstallationRecordId,installation.id);
     assert.equal(saved.githubSyncStatus,'PENDING');
@@ -284,8 +280,8 @@ async function verify(browser, client, dev, atlas) {
     await link(a,'View project').click();
     await a.getByRole('heading',{name:'Atlas Storefront',exact:true}).waitFor();
   } else {
-    await includes(a,'GitHub sign-in isn’t configured');
-    assert.equal(await button(a,'Connect GitHub').count(),0);
+    await includes(a,'GitHub App isn’t configured on this server yet.');
+    assert.equal(await button(a,'Link GitHub repository').count(),0);
   }
   const sync = new Date('2026-02-12T15:20:00Z');
   await prisma.project.update({where:{id:atlas.id}, data:{
@@ -298,11 +294,11 @@ async function verify(browser, client, dev, atlas) {
   assert.equal(await c.locator('.connection-repo time').getAttribute('datetime'),sync.toISOString());
   await shots(c, 'repositories-light');
   await open(a, integrations);
-  await includes(a, configured ? 'Not connected · 1 linked repository' : 'GitHub sign-in isn’t configured · 1 linked repository');
+  await includes(a, configured ? 'Connected (Read-only) · example/atlas' : 'GitHub App isn’t configured · 1 linked repository');
   await button(a,'GitHub').click();
   await includes(a, 'example/atlas');
   await open(other, integrations);
-  await includes(other, configured ? 'Not connected · No repositories linked' : 'GitHub sign-in isn’t configured · No repositories linked');
+  await includes(other, configured ? 'Not linked · No repositories linked' : 'GitHub App isn’t configured · No repositories linked');
   await emptyPreview(other);
   assert(!(await other.locator('main').innerText()).includes('example/atlas'));
   await prisma.project.update({where:{id:atlas.id}, data:{githubSyncStatus:'PENDING', githubRepoName:'replacement'}});
@@ -322,7 +318,7 @@ async function verify(browser, client, dev, atlas) {
   await other.keyboard.press('Escape');
   await button(other,'GitHub').press('Enter');
   assert.equal(await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  assert.equal(await other.getByRole('button', { name: 'Connect GitHub', exact: true }).count(), configured ? 1 : 0);
+  assert.equal(await other.getByRole('button', { name: 'Link GitHub repository', exact: true }).count(), configured ? 1 : 0);
   await prisma.milestone.updateMany({
     where:{projectId:atlas.id}, data:{createdAt:new Date(Date.now() - 120 * 86400000)},
   });
@@ -342,25 +338,19 @@ async function verify(browser, client, dev, atlas) {
   await includes(c,'Not sent');
   if (configured) {
     // Deny setup locally before any redirect. The UI must report the error.
-    await other.route('**/api/github/oauth/connect', route => route.fulfill({status:503,json:{}}));
-    await other.locator('.connection-github .connection-info').getByRole('button',{name:'Connect GitHub',exact:true}).click();
-    await includes(other,'Couldn’t start GitHub setup. Try again.');
-    // Personal authorization links through the existing project drawer.
+    await other.route('**/api/github/app/install', route => route.fulfill({status:503,json:{}}));
+    await other.locator('.connection-github .connection-info').getByRole('button',{name:'Link GitHub repository',exact:true}).click();
+    await includes(other,'Couldn’t open GitHub repository authorization. Check server setup and try again.');
+    // Project drawer points directly to Integrations one-button read-only linking without manual input.
     await prisma.project.create({data:{title:'Solo Studio',createdById:outsider.id,
       leadDeveloperId:outsider.id,members:{create:[{userId:outsider.id,role:'LEAD_DEVELOPER'}]}}});
-    const { encryptSecret } = require('../../backend/dist/utils/crypto');
-    await prisma.user.update({where:{id:outsider.id},data:{
-      githubId:randomUUID(),
-      githubAccessToken:encryptSecret('gho_local_fixture_' + randomUUID()),
-      githubScopes:'repo',
-    }});
-    await other.route('**/api/github/repos*', route => route.fulfill({json:{repositories:[]}}));
     await other.setViewportSize({width:1440,height:900});
     await button(other,'Refresh').click();
     await other.goto(origin + '/#/repository-projects', {waitUntil:'networkidle'});
     await other.getByText('Solo Studio',{exact:true}).first().click();
     await includes(other,'GitHub Repository Binding & Sync');
-    await other.getByPlaceholder('owner/repository').first().waitFor();
+    await includes(other,'Link GitHub repository in Integrations →');
+    assert.equal(await other.getByPlaceholder('owner/repository').count(), 0);
   }
   console.log('PASS: preview permissions, exact revision, client change, isolated repositories, local device and retry states');
   console.log('PASS: project and period scope, CSV, decision rate, isolated users, failure/retry, model states, keyboard and widths');

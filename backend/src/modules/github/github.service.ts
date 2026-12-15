@@ -128,6 +128,8 @@ function githubHeaders(token?: string): Record<string, string> {
   };
 }
 
+const MAX_GITHUB_REDIRECT_HOPS = 3;
+
 function assertSafeGitHubApiUrl(url: string, publicLookupOnly = false): string {
   let parsed: URL;
   try {
@@ -143,6 +145,9 @@ function assertSafeGitHubApiUrl(url: string, publicLookupOnly = false): string {
     parsed.password !== ''
   ) {
     throw new BadRequestError('Refusing unsafe external GitHub API destination.');
+  }
+  if (parsed.pathname.split('/').some((seg) => seg === '.' || seg === '..')) {
+    throw new BadRequestError('Refusing unsafe GitHub API path.');
   }
   if (publicLookupOnly && !parsed.pathname.startsWith('/repos/')) {
     throw new BadRequestError('Public repository lookups are limited to GitHub repository endpoints.');
@@ -195,36 +200,60 @@ export class GitHubService {
     url: string,
     token?: string
   ): Promise<{ ok: boolean; status: number; data: T | null; scopes: string[]; rateLimited: boolean }> {
-    const safeUrl = assertSafeGitHubApiUrl(url, !token);
-    let response: Response;
-    try {
-      response = await fetch(safeUrl, {
-        headers: githubHeaders(token),
-        signal: AbortSignal.timeout(10000),
-      });
-    } catch {
-      return { ok: false, status: 503, data: null, scopes: [], rateLimited: false };
+    let currentUrl = assertSafeGitHubApiUrl(url, !token);
+
+    for (let hop = 0; hop <= MAX_GITHUB_REDIRECT_HOPS; hop++) {
+      let response: Response;
+      try {
+        response = await fetch(currentUrl, {
+          headers: githubHeaders(token),
+          redirect: 'manual',
+          signal: AbortSignal.timeout(10000),
+        });
+      } catch {
+        return { ok: false, status: 503, data: null, scopes: [], rateLimited: false };
+      }
+
+      if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+        if (hop === MAX_GITHUB_REDIRECT_HOPS) {
+          throw new BadRequestError('GitHub API redirect limit exceeded.');
+        }
+        const location = response.headers.get('location');
+        if (!location) {
+          throw new BadRequestError('Refusing GitHub API redirect without a valid destination.');
+        }
+        let resolvedLocation: string;
+        try {
+          resolvedLocation = new URL(location, currentUrl).toString();
+        } catch {
+          throw new BadRequestError('Refusing malformed GitHub API redirect destination.');
+        }
+        currentUrl = assertSafeGitHubApiUrl(resolvedLocation, !token);
+        continue;
+      }
+
+      if (response.url) {
+        assertSafeGitHubApiUrl(response.url, !token);
+      }
+
+      const rawScopes = response.headers.get('x-oauth-scopes') || '';
+      const scopes = rawScopes
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const remaining = response.headers.get('x-ratelimit-remaining');
+      const rateLimited = (response.status === 403 && remaining === '0') || response.status === 429;
+
+      if (!response.ok) {
+        return { ok: false, status: response.status, data: null, scopes, rateLimited };
+      }
+
+      const data = (await response.json()) as T;
+      return { ok: true, status: response.status, data, scopes, rateLimited };
     }
 
-    if (response.url) {
-      assertSafeGitHubApiUrl(response.url, !token);
-    }
-
-    const rawScopes = response.headers.get('x-oauth-scopes') || '';
-    const scopes = rawScopes
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    const remaining = response.headers.get('x-ratelimit-remaining');
-    const rateLimited = (response.status === 403 && remaining === '0') || response.status === 429;
-
-    if (!response.ok) {
-      return { ok: false, status: response.status, data: null, scopes, rateLimited };
-    }
-
-    const data = (await response.json()) as T;
-    return { ok: true, status: response.status, data, scopes, rateLimited };
+    throw new BadRequestError('GitHub API redirect limit exceeded.');
   }
 
   private async getUserDecryptedToken(userId: string): Promise<{

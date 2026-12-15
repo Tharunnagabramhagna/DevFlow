@@ -361,4 +361,146 @@ describe('Public GitHub Repository Linking vs Private Repository Authorization',
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('GITHUB_NOT_CONNECTED');
   });
+
+  it('never follows unapproved redirects automatically and leaves existing links unchanged', async () => {
+    const existingPublicProject = {
+      id: 'proj-personal-1',
+      title: 'Existing Public Link',
+      createdById: 'user-dev-1',
+      clientId: null,
+      leadDeveloperId: null,
+      budget: null,
+      isArchived: false,
+      githubRepoOwner: 'octocat',
+      githubRepoName: 'existing-public',
+      githubVisibility: 'public',
+      githubInstallationRecordId: null,
+      githubSyncedAt: null,
+      githubSyncStatus: 'SYNCED',
+      members: [{ userId: 'user-dev-1', role: 'OWNER' }],
+    };
+    (prisma.project.findUnique as any).mockResolvedValue(existingPublicProject);
+    (prisma.user.findMany as any).mockResolvedValue([]);
+
+    for (const maliciousTarget of [
+      'https://evil.example/steal-repo',
+      'http://api.github.com/repos/octocat/downgraded',
+      'https://api.github.com/users/admin',
+      'https://api.github.com/repos/../users/admin',
+    ]) {
+      const requested: Array<{ url: string; redirect?: RequestRedirect }> = [];
+      global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        requested.push({ url, redirect: init?.redirect });
+        return new Response(null, { status: 302, headers: { location: maliciousTarget } });
+      }) as any;
+
+      const linkRes = await request(app)
+        .post('/api/github/projects/proj-personal-1/connect-public')
+        .set('Authorization', `Bearer ${devToken}`)
+        .send({ repoFullName: 'octocat/target-repo' });
+
+      expect(linkRes.status).toBe(400);
+      expect(requested).toEqual([
+        { url: 'https://api.github.com/repos/octocat/target-repo', redirect: 'manual' },
+      ]);
+      expect(prisma.project.update).not.toHaveBeenCalled();
+
+      // Verify public sync also rejects unapproved redirect targets before contacting them
+      const syncRequested: Array<{ url: string; redirect?: RequestRedirect }> = [];
+      global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        syncRequested.push({ url, redirect: init?.redirect });
+        return new Response(null, { status: 302, headers: { location: maliciousTarget } });
+      }) as any;
+
+      const syncRes = await request(app)
+        .post('/api/github/projects/proj-personal-1/sync')
+        .set('Authorization', `Bearer ${devToken}`)
+        .send({ force: true });
+
+      expect(syncRes.status).toBe(400);
+      expect(syncRequested.length).toBeGreaterThanOrEqual(1);
+      expect(syncRequested.every((entry) => entry.redirect === 'manual')).toBe(true);
+      expect(
+        syncRequested.every((entry) =>
+          entry.url.startsWith('https://api.github.com/repos/octocat/existing-public')
+        )
+      ).toBe(true);
+      expect(
+        syncRequested.some(
+          (entry) =>
+            entry.url === maliciousTarget ||
+            entry.url.includes('evil.example') ||
+            entry.url.includes('/users/admin')
+        )
+      ).toBe(false);
+      expect(prisma.project.update).not.toHaveBeenCalled();
+    }
+
+    // Exceeding max hop count stops cleanly without infinite redirects
+    let loopCalls = 0;
+    global.fetch = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
+      loopCalls++;
+      expect(init?.redirect).toBe('manual');
+      return new Response(null, {
+        status: 307,
+        headers: { location: `https://api.github.com/repos/octocat/hop-${loopCalls}` },
+      });
+    }) as any;
+
+    const loopRes = await request(app)
+      .post('/api/github/projects/proj-personal-1/connect-public')
+      .set('Authorization', `Bearer ${devToken}`)
+      .send({ repoFullName: 'octocat/hop-0' });
+    expect(loopRes.status).toBe(400);
+    expect(loopCalls).toBe(4); // initial request + 3 allowed hops
+    expect(prisma.project.update).not.toHaveBeenCalled();
+
+    // Legitimate single-hop https://api.github.com/repos/... redirect succeeds without auth header
+    (prisma.project.update as any).mockResolvedValue({
+      ...existingPublicProject,
+      githubRepoOwner: 'octocat',
+      githubRepoName: 'renamed-repo',
+      githubDefaultBranch: 'main',
+      githubSyncedAt: new Date(),
+      githubSyncStatus: 'SYNCED',
+      githubCachedData: { commits: [], pullRequests: [], issues: [] },
+    });
+    (prisma.activityLog.create as any).mockResolvedValue({ id: 'act-redir' });
+
+    const seen: string[] = [];
+    global.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      seen.push(url);
+      expect(init?.redirect).toBe('manual');
+      expect(new Headers(init?.headers).get('Authorization')).toBeNull();
+      if (url === 'https://api.github.com/repos/octocat/old-repo') {
+        return new Response(null, {
+          status: 301,
+          headers: { location: 'https://api.github.com/repos/octocat/renamed-repo' },
+        });
+      }
+      if (url === 'https://api.github.com/repos/octocat/renamed-repo') {
+        return new Response(
+          JSON.stringify({
+            id: 3003,
+            name: 'renamed-repo',
+            full_name: 'octocat/renamed-repo',
+            private: false,
+            default_branch: 'main',
+            html_url: 'https://github.com/octocat/renamed-repo',
+            owner: { login: 'octocat' },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as any;
+
+    const okRedirectRes = await request(app)
+      .post('/api/github/projects/proj-personal-1/connect-public')
+      .set('Authorization', `Bearer ${devToken}`)
+      .send({ repoFullName: 'octocat/old-repo' });
+    expect(okRedirectRes.status).toBe(200);
+    expect(seen).toContain('https://api.github.com/repos/octocat/old-repo');
+    expect(seen).toContain('https://api.github.com/repos/octocat/renamed-repo');
+  });
 });
